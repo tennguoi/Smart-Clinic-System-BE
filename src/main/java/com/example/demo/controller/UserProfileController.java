@@ -1,5 +1,7 @@
 package com.example.demo.controller;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.example.demo.dto.UpdateUserRequest;
 import com.example.demo.dto.UserAdminResponse;
 import com.example.demo.entity.User;
@@ -24,6 +26,8 @@ import java.util.stream.Collectors;
 @RestController
 @RequestMapping("/api/users")
 public class UserProfileController {
+
+    private static final Logger log = LoggerFactory.getLogger(UserProfileController.class);
 
     @Autowired
     private UserRepository userRepository;
@@ -59,7 +63,7 @@ public class UserProfileController {
                         try {
                             return ur.getRole().getName();
                         } catch (Exception e) {
-                            System.err.println("Error getting role name: " + e.getMessage());
+                            log.error("Error getting role name: " + e.getMessage());
                             return null;
                         }
                     })
@@ -84,7 +88,7 @@ public class UserProfileController {
 
             return ResponseEntity.ok(response);
         } catch (Exception e) {
-            System.err.println("Error fetching current user profile: " + e.getMessage());
+            log.error("Error fetching current user profile: " + e.getMessage());
             e.printStackTrace();
             throw new RuntimeException("Không thể lấy thông tin cá nhân: " + e.getMessage());
         }
@@ -120,7 +124,7 @@ public class UserProfileController {
             UserAdminResponse response = adminUserService.updateUserFully(user.getUserId(), updateReq, photo);
             return ResponseEntity.ok(response);
         } catch (Exception e) {
-            System.err.println("Error updating user profile: " + e.getMessage());
+            log.error("Error updating user profile: " + e.getMessage());
             e.printStackTrace();
             throw new RuntimeException("Không thể cập nhật thông tin cá nhân: " + e.getMessage());
         }
@@ -161,7 +165,7 @@ public class UserProfileController {
                 put("message", "Cập nhật ảnh đại diện thành công");
             }});
         } catch (Exception e) {
-            System.err.println("Error uploading photo: " + e.getMessage());
+            log.error("Error uploading photo: " + e.getMessage());
             e.printStackTrace();
             throw new RuntimeException("Không thể tải ảnh lên: " + e.getMessage());
         }

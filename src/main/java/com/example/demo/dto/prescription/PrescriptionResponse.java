@@ -6,6 +6,8 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Data
@@ -18,5 +20,6 @@ public class PrescriptionResponse {
     private String drugs;
     private String instructions;
     private LocalDateTime issuedAt;
+    @Builder.Default
+    private List<PrescriptionItemResponse> items = new ArrayList<>();
 }
-

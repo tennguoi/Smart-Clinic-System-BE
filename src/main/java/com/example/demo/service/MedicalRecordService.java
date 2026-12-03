@@ -37,6 +37,11 @@ public class MedicalRecordService {
     private final QueueRepository queueRepository;
     private final ServiceRepository serviceRepository;
     private final MedicalRecordServiceRepository medicalRecordServiceRepository;
+    private final com.example.demo.repository.Icd10Repository icd10Repository;
+    private final com.example.demo.repository.PrescriptionItemRepository prescriptionItemRepository;
+    private final com.example.demo.repository.MedicineRepository medicineRepository;
+    private final BillingService billingService;
+    private final FollowUpService followUpService;
 
     public MedicalRecordService(MedicalRecordRepository medicalRecordRepository,
             PrescriptionRepository prescriptionRepository,
@@ -45,7 +50,12 @@ public class MedicalRecordService {
             JwtUtil jwtUtil,
             QueueRepository queueRepository,
             ServiceRepository serviceRepository,
-            MedicalRecordServiceRepository medicalRecordServiceRepository) {
+            MedicalRecordServiceRepository medicalRecordServiceRepository,
+            com.example.demo.repository.Icd10Repository icd10Repository,
+            com.example.demo.repository.PrescriptionItemRepository prescriptionItemRepository,
+            com.example.demo.repository.MedicineRepository medicineRepository,
+            BillingService billingService,
+            FollowUpService followUpService) {
         this.medicalRecordRepository = medicalRecordRepository;
         this.prescriptionRepository = prescriptionRepository;
         this.userRepository = userRepository;
@@ -54,6 +64,11 @@ public class MedicalRecordService {
         this.queueRepository = queueRepository;
         this.serviceRepository = serviceRepository;
         this.medicalRecordServiceRepository = medicalRecordServiceRepository;
+        this.icd10Repository = icd10Repository;
+        this.prescriptionItemRepository = prescriptionItemRepository;
+        this.medicineRepository = medicineRepository;
+        this.billingService = billingService;
+        this.followUpService = followUpService;
     }
 
     @Transactional
@@ -76,12 +91,29 @@ public class MedicalRecordService {
             patientName = request.getPatientName().trim();
         }
 
+        validateIcd10(request.getIcd10Code());
+
         MedicalRecord record = MedicalRecord.builder()
                 .doctor(doctor)
                 .patient(patient) // Gán patient nếu có
                 .patientName(patientName)
                 .diagnosis(request.getDiagnosis())
                 .treatmentNotes(request.getTreatmentNotes())
+                .chiefComplaint(request.getChiefComplaint())
+                .history(request.getHistory())
+                .physicalExam(request.getPhysicalExam())
+                .icd10Code(resolveIcd10Code(request.getIcd10Code()))
+                .icd10Name(resolveIcd10Name(request.getIcd10Code(), request.getIcd10Name()))
+                .conclusion(request.getConclusion())
+                .followUpDate(request.getFollowUpDate())
+                .temperature(request.getTemperature())
+                .bpSystolic(request.getBpSystolic())
+                .bpDiastolic(request.getBpDiastolic())
+                .heartRate(request.getHeartRate())
+                .respiratoryRate(request.getRespiratoryRate())
+                .weight(request.getWeight())
+                .height(request.getHeight())
+                .spo2(request.getSpo2())
                 .build();
 
         record = medicalRecordRepository.save(record);
@@ -103,6 +135,7 @@ public class MedicalRecordService {
         MedicalRecord record = medicalRecordRepository.findById(request.getRecordId())
                 .orElseThrow(
                         () -> new RuntimeException("Không tìm thấy hồ sơ bệnh án với ID: " + request.getRecordId()));
+        assertEditable(record);
 
         Optional<Prescription> existingPrescriptionOpt = prescriptionRepository.findByRecordId(request.getRecordId());
 
@@ -127,6 +160,105 @@ public class MedicalRecordService {
                     .build();
             prescriptionRepository.save(prescription);
         }
+    }
+
+    /**
+     * Lưu đơn thuốc có cấu trúc (Task 2.7): thay toàn bộ danh sách thuốc của đơn.
+     */
+    @Transactional
+    public PrescriptionResponse saveStructuredPrescription(com.example.demo.dto.prescription.StructuredPrescriptionRequest request) {
+        MedicalRecord record = medicalRecordRepository.findById(request.getRecordId())
+                .orElseThrow(() -> new RuntimeException(
+                        "Không tìm thấy hồ sơ bệnh án với ID: " + request.getRecordId()));
+        assertEditable(record);
+
+        Prescription prescription = prescriptionRepository.findByRecordId(request.getRecordId())
+                .orElseGet(() -> prescriptionRepository.save(Prescription.builder()
+                        .medicalRecord(record)
+                        .drugs("")
+                        .instructions(request.getInstructions() != null ? request.getInstructions() : "")
+                        .build()));
+
+        if (request.getInstructions() != null) {
+            prescription.setInstructions(request.getInstructions());
+        }
+
+        // Xóa các dòng cũ rồi thêm mới
+        prescription.getItems().clear();
+        prescriptionRepository.save(prescription);
+
+        for (com.example.demo.dto.prescription.PrescriptionItemRequest itemReq : request.getItems()) {
+            Medicine medicine = itemReq.getMedicineId() != null
+                    ? medicineRepository.findById(itemReq.getMedicineId()).orElse(null)
+                    : null;
+
+            int quantity = itemReq.getQuantity() != null ? itemReq.getQuantity() : 0;
+            if (quantity <= 0) {
+                int perDay = nz(itemReq.getMorningDose()) + nz(itemReq.getNoonDose())
+                        + nz(itemReq.getAfternoonDose()) + nz(itemReq.getEveningDose());
+                int days = itemReq.getDurationDays() != null ? itemReq.getDurationDays() : 1;
+                quantity = Math.max(perDay * days, 1);
+            }
+
+            PrescriptionItem item = PrescriptionItem.builder()
+                    .prescription(prescription)
+                    .medicine(medicine)
+                    .medicineName(itemReq.getMedicineName() != null ? itemReq.getMedicineName().trim() : "Không rõ")
+                    .unit(itemReq.getUnit() != null ? itemReq.getUnit()
+                            : (medicine != null ? medicine.getUnit() : null))
+                    .dosage(itemReq.getDosage())
+                    .frequency(itemReq.getFrequency())
+                    .route(itemReq.getRoute())
+                    .morningDose(itemReq.getMorningDose())
+                    .noonDose(itemReq.getNoonDose())
+                    .afternoonDose(itemReq.getAfternoonDose())
+                    .eveningDose(itemReq.getEveningDose())
+                    .durationDays(itemReq.getDurationDays())
+                    .quantity(quantity)
+                    .beforeAfterMeal(itemReq.getBeforeAfterMeal())
+                    .notes(itemReq.getNotes())
+                    .build();
+            prescription.getItems().add(item);
+        }
+        prescriptionRepository.save(prescription);
+
+        return toPrescriptionResponse(prescription, record.getRecordId());
+    }
+
+    private int nz(Integer value) {
+        return value != null ? value : 0;
+    }
+
+    private PrescriptionResponse toPrescriptionResponse(Prescription prescription, UUID recordId) {
+        List<com.example.demo.dto.prescription.PrescriptionItemResponse> items = prescriptionItemRepository
+                .findByPrescription_PrescriptionId(prescription.getPrescriptionId()).stream()
+                .map(pi -> com.example.demo.dto.prescription.PrescriptionItemResponse.builder()
+                        .itemId(pi.getItemId())
+                        .medicineId(pi.getMedicine() != null ? pi.getMedicine().getMedicineId() : null)
+                        .medicineName(pi.getMedicineName())
+                        .unit(pi.getUnit())
+                        .dosage(pi.getDosage())
+                        .frequency(pi.getFrequency())
+                        .route(pi.getRoute())
+                        .morningDose(pi.getMorningDose())
+                        .noonDose(pi.getNoonDose())
+                        .afternoonDose(pi.getAfternoonDose())
+                        .eveningDose(pi.getEveningDose())
+                        .durationDays(pi.getDurationDays())
+                        .quantity(pi.getQuantity())
+                        .beforeAfterMeal(pi.getBeforeAfterMeal())
+                        .notes(pi.getNotes())
+                        .build())
+                .toList();
+
+        return PrescriptionResponse.builder()
+                .prescriptionId(prescription.getPrescriptionId())
+                .recordId(recordId)
+                .drugs(prescription.getDrugs())
+                .instructions(prescription.getInstructions())
+                .issuedAt(prescription.getIssuedAt())
+                .items(items)
+                .build();
     }
 
     @Transactional(readOnly = true)
@@ -286,6 +418,9 @@ public class MedicalRecordService {
         MedicalRecord record = medicalRecordRepository.findById(recordId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bệnh án với ID: " + recordId));
 
+        assertEditable(record);
+        validateIcd10(request.getIcd10Code());
+
         if (request.getPatientId() != null) {
             Patient patient = patientRepository.findById(request.getPatientId())
                     .orElseThrow(
@@ -302,6 +437,50 @@ public class MedicalRecordService {
         if (request.getTreatmentNotes() != null) {
             record.setTreatmentNotes(request.getTreatmentNotes());
         }
+        if (request.getChiefComplaint() != null) {
+            record.setChiefComplaint(request.getChiefComplaint());
+        }
+        if (request.getHistory() != null) {
+            record.setHistory(request.getHistory());
+        }
+        if (request.getPhysicalExam() != null) {
+            record.setPhysicalExam(request.getPhysicalExam());
+        }
+        if (request.getIcd10Code() != null) {
+            record.setIcd10Code(resolveIcd10Code(request.getIcd10Code()));
+            record.setIcd10Name(resolveIcd10Name(request.getIcd10Code(), request.getIcd10Name()));
+        }
+        if (request.getConclusion() != null) {
+            record.setConclusion(request.getConclusion());
+        }
+        if (request.getFollowUpDate() != null) {
+            record.setFollowUpDate(request.getFollowUpDate());
+        }
+        if (request.getTemperature() != null) {
+            record.setTemperature(request.getTemperature());
+        }
+        if (request.getBpSystolic() != null) {
+            record.setBpSystolic(request.getBpSystolic());
+        }
+        if (request.getBpDiastolic() != null) {
+            record.setBpDiastolic(request.getBpDiastolic());
+        }
+        if (request.getHeartRate() != null) {
+            record.setHeartRate(request.getHeartRate());
+        }
+        if (request.getRespiratoryRate() != null) {
+            record.setRespiratoryRate(request.getRespiratoryRate());
+        }
+        if (request.getWeight() != null) {
+            record.setWeight(request.getWeight());
+        }
+        if (request.getHeight() != null) {
+            record.setHeight(request.getHeight());
+        }
+        if (request.getSpo2() != null) {
+            record.setSpo2(request.getSpo2());
+        }
+        record.computeBmi();
         record = medicalRecordRepository.save(record);
 
         if (request.getPrescription() != null) {
@@ -340,13 +519,7 @@ public class MedicalRecordService {
         Optional<Prescription> prescriptionOpt = prescriptionRepository.findByRecordId(recordId);
         if (prescriptionOpt.isPresent()) {
             Prescription prescription = prescriptionOpt.get();
-            prescriptionResponse = PrescriptionResponse.builder()
-                    .prescriptionId(prescription.getPrescriptionId())
-                    .recordId(record.getRecordId())
-                    .drugs(prescription.getDrugs())
-                    .instructions(prescription.getInstructions())
-                    .issuedAt(prescription.getIssuedAt())
-                    .build();
+            prescriptionResponse = toPrescriptionResponse(prescription, record.getRecordId());
         }
 
         String finalPatientName = record.getPatientName();
@@ -367,6 +540,26 @@ public class MedicalRecordService {
                 .diagnosis(record.getDiagnosis())
                 .treatmentNotes(record.getTreatmentNotes())
                 .createdAt(record.getCreatedAt())
+                .icd10Code(record.getIcd10Code())
+                .icd10Name(record.getIcd10Name())
+                .chiefComplaint(record.getChiefComplaint())
+                .history(record.getHistory())
+                .physicalExam(record.getPhysicalExam())
+                .conclusion(record.getConclusion())
+                .followUpDate(record.getFollowUpDate())
+                .status(record.getStatus() != null ? record.getStatus().name() : null)
+                .signedAt(record.getSignedAt())
+                .signedByName(record.getSignedBy() != null ? record.getSignedBy().getFullName() : null)
+                .signatureHash(record.getSignatureHash())
+                .temperature(record.getTemperature())
+                .bpSystolic(record.getBpSystolic())
+                .bpDiastolic(record.getBpDiastolic())
+                .heartRate(record.getHeartRate())
+                .respiratoryRate(record.getRespiratoryRate())
+                .weight(record.getWeight())
+                .height(record.getHeight())
+                .bmi(record.getBmi())
+                .spo2(record.getSpo2())
                 .prescription(prescriptionResponse)
                 .services(
                         medicalRecordServiceRepository.findAllByMedicalRecord_RecordId(record.getRecordId())
@@ -403,6 +596,25 @@ public class MedicalRecordService {
                 .diagnosis(r.getDiagnosis())
                 .treatmentNotes(r.getTreatmentNotes())
                 .createdAt(r.getCreatedAt())
+                .icd10Code(r.getIcd10Code())
+                .icd10Name(r.getIcd10Name())
+                .chiefComplaint(r.getChiefComplaint())
+                .history(r.getHistory())
+                .physicalExam(r.getPhysicalExam())
+                .conclusion(r.getConclusion())
+                .followUpDate(r.getFollowUpDate())
+                .status(r.getStatus() != null ? r.getStatus().name() : null)
+                .signedAt(r.getSignedAt())
+                .signedByName(r.getSignedBy() != null ? r.getSignedBy().getFullName() : null)
+                .temperature(r.getTemperature())
+                .bpSystolic(r.getBpSystolic())
+                .bpDiastolic(r.getBpDiastolic())
+                .heartRate(r.getHeartRate())
+                .respiratoryRate(r.getRespiratoryRate())
+                .weight(r.getWeight())
+                .height(r.getHeight())
+                .bmi(r.getBmi())
+                .spo2(r.getSpo2())
                 .services(
                         medicalRecordServiceRepository.findAllByMedicalRecord_RecordId(r.getRecordId())
                                 .stream()
@@ -420,16 +632,170 @@ public class MedicalRecordService {
                 .build();
     }
 
+    /**
+     * Soft-delete (lưu trữ) hồ sơ bệnh án — KHÔNG xóa cứng (Task 2.5).
+     */
     @Transactional
     public void deleteRecord(UUID recordId) {
         MedicalRecord record = medicalRecordRepository.findById(recordId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bệnh án với ID: " + recordId));
 
-        Optional<Prescription> prescriptionOpt = prescriptionRepository.findByRecordId(recordId);
-        if (prescriptionOpt.isPresent()) {
-            prescriptionRepository.delete(prescriptionOpt.get());
+        if (record.getStatus() == MedicalRecord.RecordStatus.LOCKED) {
+            throw new com.example.demo.exception.RecordLockedException(
+                    "Hồ sơ đã khóa, không thể lưu trữ/xóa");
         }
-        medicalRecordRepository.delete(record);
+        if (Boolean.TRUE.equals(record.getIsDeleted())) {
+            throw new IllegalArgumentException("Hồ sơ này đã được lưu trữ trước đó");
+        }
+
+        record.setIsDeleted(true);
+        record.setDeletedAt(LocalDateTime.now());
+        uidCurrentUser().ifPresent(record::setDeletedBy);
+        medicalRecordRepository.save(record);
+    }
+
+    /**
+     * Ký số hồ sơ (DRAFT → SIGNED). Sau khi ký, hồ sơ trở nên bất biến.
+     */
+    @Transactional
+    public MedicalRecordDetailResponse sign(UUID recordId, User doctor) {
+        MedicalRecord record = medicalRecordRepository.findById(recordId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bệnh án với ID: " + recordId));
+
+        if (record.getStatus() != MedicalRecord.RecordStatus.DRAFT) {
+            throw new com.example.demo.exception.RecordLockedException("Hồ sơ đã được ký hoặc đã bị khóa");
+        }
+        if ((record.getDiagnosis() == null || record.getDiagnosis().trim().isEmpty())
+                && (record.getIcd10Code() == null || record.getIcd10Code().trim().isEmpty())) {
+            throw new IllegalArgumentException(
+                    "Hồ sơ bệnh án chưa có chẩn đoán, không thể ký hoàn tất");
+        }
+
+        record.setStatus(MedicalRecord.RecordStatus.SIGNED);
+        record.setSignedBy(doctor);
+        record.setSignedAt(LocalDateTime.now());
+        record.setSignatureHash(buildSignatureHash(record));
+        medicalRecordRepository.save(record);
+
+        // Task 3.6 — Tự động đồng bộ hẹn tái khám nếu bác sĩ đã hẹn ngày
+        followUpService.syncFromRecord(record);
+
+        return getRecordDetail(recordId);
+    }
+
+    /**
+     * Hoàn tất ca khám: bắt buộc hồ sơ có chẩn đoán, sau đó chuyển sang SIGNED.
+     */
+    @Transactional
+    public MedicalRecordDetailResponse completeExamination(UUID queueId, User doctor) {
+        Queue queue = queueRepository.findById(queueId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy lượt khám"));
+        MedicalRecord record = getOrCreateRecordForCurrentPatient(queue, doctor);
+
+        if (record.getStatus() != MedicalRecord.RecordStatus.DRAFT) {
+            return getRecordDetail(record.getRecordId());
+        }
+        if ((record.getDiagnosis() == null || record.getDiagnosis().trim().isEmpty())
+                && (record.getIcd10Code() == null || record.getIcd10Code().trim().isEmpty())) {
+            throw new IllegalArgumentException(
+                    "Hồ sơ bệnh án chưa có chẩn đoán, không thể hoàn tất khám");
+        }
+
+        record.setStatus(MedicalRecord.RecordStatus.SIGNED);
+        record.setSignedBy(doctor);
+        record.setSignedAt(LocalDateTime.now());
+        record.setSignatureHash(buildSignatureHash(record));
+        medicalRecordRepository.save(record);
+
+        // Task 3.6 — Tự động đồng bộ hẹn tái khám nếu bác sĩ đã hẹn ngày
+        followUpService.syncFromRecord(record);
+
+        return getRecordDetail(record.getRecordId());
+    }
+
+    /**
+     * Khóa vĩnh viễn hồ sơ (SIGNED → LOCKED) — chỉ Admin.
+     */
+    @Transactional
+    public MedicalRecordDetailResponse lock(UUID recordId, User admin) {
+        MedicalRecord record = medicalRecordRepository.findById(recordId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bệnh án với ID: " + recordId));
+        record.setStatus(MedicalRecord.RecordStatus.LOCKED);
+        medicalRecordRepository.save(record);
+        return getRecordDetail(recordId);
+    }
+
+    /**
+     * Khôi phục hồ sơ đã lưu trữ (soft-delete) — chỉ Admin.
+     */
+    @Transactional
+    public void restore(UUID recordId) {
+        int updated = medicalRecordRepository.restoreById(recordId);
+        if (updated == 0) {
+            throw new RuntimeException("Không tìm thấy hồ sơ đã lưu trữ với ID: " + recordId);
+        }
+    }
+
+    private void assertEditable(MedicalRecord record) {
+        if (record.getStatus() == MedicalRecord.RecordStatus.SIGNED
+                || record.getStatus() == MedicalRecord.RecordStatus.LOCKED) {
+            throw new com.example.demo.exception.RecordLockedException(
+                    "Hồ sơ đã ký và bị khóa, không thể chỉnh sửa");
+        }
+    }
+
+    private void validateIcd10(String code) {
+        if (code != null && !code.trim().isEmpty()
+                && !icd10Repository.existsByCodeAndIsActiveTrue(code.trim())) {
+            throw new IllegalArgumentException("Mã ICD-10 không hợp lệ: " + code);
+        }
+    }
+
+    private String resolveIcd10Code(String code) {
+        return (code == null || code.trim().isEmpty()) ? null : code.trim().toUpperCase();
+    }
+
+    private String resolveIcd10Name(String code, String providedName) {
+        if (providedName != null && !providedName.trim().isEmpty()) {
+            return providedName.trim();
+        }
+        if (code == null || code.trim().isEmpty()) {
+            return null;
+        }
+        return icd10Repository.findById(code.trim().toUpperCase())
+                .map(com.example.demo.entity.Icd10::getNameVi)
+                .orElse(providedName);
+    }
+
+    private String buildSignatureHash(MedicalRecord record) {
+        try {
+            String raw = String.valueOf(record.getRecordId()) + "|"
+                    + (record.getDoctor() != null ? record.getDoctor().getUserId() : "") + "|"
+                    + record.getDiagnosis() + "|" + record.getIcd10Code() + "|"
+                    + LocalDateTime.now();
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : hash) {
+                sb.append(String.format("%02x", b));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private java.util.Optional<UUID> uidCurrentUser() {
+        try {
+            var auth = org.springframework.security.core.context.SecurityContextHolder.getContext()
+                    .getAuthentication();
+            if (auth == null || auth.getName() == null || "anonymousUser".equals(auth.getName())) {
+                return java.util.Optional.empty();
+            }
+            return userRepository.findByEmail(auth.getName()).map(User::getUserId);
+        } catch (Exception e) {
+            return java.util.Optional.empty();
+        }
     }
 
     private String extractToken(String bearerToken) {
@@ -471,6 +837,7 @@ public class MedicalRecordService {
                 .orElseThrow(() -> new RuntimeException("Dịch vụ không tồn tại"));
 
         MedicalRecord record = getOrCreateRecordForCurrentPatient(queue, doctor);
+        assertEditable(record);
 
         MedicalRecordServiceEntity mrs = MedicalRecordServiceEntity.builder()
                 .medicalRecord(record)
@@ -481,6 +848,15 @@ public class MedicalRecordService {
                 .build();
 
         medicalRecordServiceRepository.save(mrs);
+
+        // Task 3.7 — Tự sinh charge vào hóa đơn nháp khi bác sĩ chỉ định dịch vụ
+        try {
+            billingService.addServiceCharge(record, service, mrs.getQuantity(), note, doctor);
+        } catch (Exception e) {
+            org.slf4j.LoggerFactory.getLogger(MedicalRecordService.class)
+                    .warn("⚠️ Không tự sinh được charge cho dịch vụ {}: {}", service.getServiceId(), e.getMessage());
+        }
+
         return buildExaminationSummary(record.getRecordId());
     }
 
@@ -535,14 +911,19 @@ public class MedicalRecordService {
         Optional<Prescription> presOpt = prescriptionRepository.findByRecordId(recordId);
         if (presOpt.isPresent()) {
             Prescription p = presOpt.get();
-            prescription = PrescriptionResponse.builder()
-                    .prescriptionId(p.getPrescriptionId())
-                    .recordId(recordId)
-                    .drugs(p.getDrugs())
-                    .instructions(p.getInstructions())
-                    .issuedAt(p.getIssuedAt())
-                    .build();
+            prescription = toPrescriptionResponse(p, recordId);
         }
+
+        ExaminationSummaryResponse.VitalsInfo vitals = new ExaminationSummaryResponse.VitalsInfo(
+                record.getTemperature(),
+                record.getBpSystolic(),
+                record.getBpDiastolic(),
+                record.getHeartRate(),
+                record.getRespiratoryRate(),
+                record.getWeight(),
+                record.getHeight(),
+                record.getBmi(),
+                record.getSpo2());
 
         return new ExaminationSummaryResponse(
                 record.getRecordId(),
@@ -553,7 +934,16 @@ public class MedicalRecordService {
                 record.getCreatedAt(),
                 prescription,
                 serviceItems,
-                total);
+                total,
+                record.getIcd10Code(),
+                record.getIcd10Name(),
+                record.getStatus() != null ? record.getStatus().name() : null,
+                vitals,
+                record.getChiefComplaint(),
+                record.getHistory(),
+                record.getPhysicalExam(),
+                record.getConclusion(),
+                record.getFollowUpDate());
     }
 
     // Trong MedicalRecordService.java

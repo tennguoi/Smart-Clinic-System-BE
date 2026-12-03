@@ -93,10 +93,90 @@ public class BillingService {
         return toDto(billing);
     }
 
+    // ==================== TASK 3.7: TỰ SINH CHARGE KHI CHỈ ĐỊNH ====================
+    /**
+     * Tự động ghi nhận chi phí vào hóa đơn nháp (DRAFT) của bệnh nhân khi bác sĩ
+     * chỉ định dịch vụ CLS / thêm dịch vụ khám. Nếu bệnh nhân chưa có hóa đơn nháp
+     * → tự tạo mới. Hóa đơn đã PAID → tạo hóa đơn nháp mới cho các charge tiếp theo.
+     *
+     * Bác sĩ KHÔNG tự tạo hóa đơn thủ công — mọi chi phí phát sinh tự động tại đây.
+     */
+    @Transactional
+    public BillingResponseDTO addServiceCharge(MedicalRecord record, com.example.demo.entity.Service service,
+                                               Integer quantity, String note, User actor) {
+        int qty = (quantity != null && quantity > 0) ? quantity : 1;
+        BigDecimal subTotal = service.getPrice().multiply(BigDecimal.valueOf(qty));
+
+        BillingRecord billing = billingRepo
+                .findByMedicalRecord_RecordIdAndPaymentStatus(record.getRecordId(), PaymentStatus.Pending)
+                .orElseGet(() -> billingRepo.save(BillingRecord.builder()
+                        .users(actor != null ? actor : record.getDoctor())
+                        .medicalRecord(record)
+                        .paymentMethod(PaymentMethod.Cash)
+                        .paymentStatus(PaymentStatus.Pending)
+                        .invoiceStage(BillingRecord.InvoiceStage.DRAFT)
+                        .totalAmount(BigDecimal.ZERO)
+                        .finalAmount(BigDecimal.ZERO)
+                        .amountPaid(BigDecimal.ZERO)
+                        .insuranceApplied(false)
+                        .insuranceCoverage(BigDecimal.ZERO)
+                        .build()));
+
+        BillingDetail detail = BillingDetail.builder()
+                .billingRecord(billing)
+                .service(service)
+                .quantity(qty)
+                .unitPrice(service.getPrice())
+                .subTotal(subTotal)
+                .description(note)
+                .build();
+        billing.getDetails().add(detail);
+
+        billing.setTotalAmount(billing.getTotalAmount().add(subTotal));
+        billing.setFinalAmount(billing.getFinalAmount().add(subTotal));
+        // Nếu đã từng áp dụng BHYT → cập nhật lại phần đồng chi trả
+        recalcInsurance(billing);
+
+        billingRepo.save(billing);
+        return toDto(billing);
+    }
+
+    /** Tính lại phần bệnh nhân đồng chi trả theo tỷ lệ BHYT đang lưu trên hóa đơn */
+    private void recalcInsurance(BillingRecord billing) {
+        if (Boolean.TRUE.equals(billing.getInsuranceApplied())
+                && billing.getInsuranceCoverage() != null
+                && billing.getInsuranceCoverage().compareTo(BigDecimal.ZERO) > 0) {
+            BigDecimal coverage = billing.getInsuranceCoverage().min(BigDecimal.valueOf(100));
+            BigDecimal insurancePart = billing.getFinalAmount()
+                    .multiply(coverage).divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP);
+            billing.setPatientCopayAmount(billing.getFinalAmount().subtract(insurancePart).max(BigDecimal.ZERO));
+        } else {
+            billing.setPatientCopayAmount(null);
+        }
+    }
+
+    // ==================== TASK 3.7: CHỐT HÓA ĐƠN (LỄ TÂN/THU NGÂN) ====================
+    /**
+     * Lễ tân chốt số tiền của hóa đơn nháp: DRAFT → CONFIRMED.
+     * Sau khi chốt, chỉ được thanh toán, không thêm charge mới tự động.
+     */
+    @Transactional
+    public BillingResponseDTO confirm(UUID billId) {
+        BillingRecord billing = billingRepo.findById(billId)
+                .orElseThrow(() -> new RuntimeException("Hóa đơn không tồn tại"));
+
+        if (billing.getPaymentStatus() == PaymentStatus.Paid) {
+            throw new RuntimeException("Hóa đơn đã thanh toán, không cần chốt");
+        }
+        billing.setInvoiceStage(BillingRecord.InvoiceStage.CONFIRMED);
+        return toDto(billingRepo.save(billing));
+    }
+
     // ==================== TẠO HÓA ĐƠN ====================
     public BillingResponseDTO create(BillingCreateDTO dto) {
-        if (!hasRole("TIEP_TAN") && !hasRole("BAC_SI"))
-            throw new AccessDeniedException("Chỉ bác sĩ và lễ tân được tạo hóa đơn");
+        // Task 3.7: Bác sĩ KHÔNG có quyền tạo hóa đơn — chỉ lễ tân / admin
+        if (!hasRole("TIEP_TAN") && !hasRole("ADMIN"))
+            throw new AccessDeniedException("Chỉ lễ tân và quản trị viên được tạo hóa đơn");
 
         User currentUser = getCurrentUser();
         MedicalRecord record = medicalRecordRepo.findById(dto.recordId())
@@ -140,10 +220,21 @@ public class BillingService {
         return toDto(billing);
     }
 
-    // ==================== THANH TOÁN ====================
-    public BillingResponseDTO pay(UUID billId, BigDecimal paidAmount, PaymentMethod method) {
-        if (!hasRole("TIEP_TAN"))
-            throw new AccessDeniedException("Chỉ lễ tân được thu tiền");
+    // ==================== THANH TOÁN (có hỗ trợ BHYT — Task 3.7) ====================
+    /**
+     * Thu tiền viện phí — CHỈ lễ tân và ADMIN (nghiêm cấm BAC_SI).
+     *
+     * @param insuranceApplied bật khi bệnh nhân dùng BHYT
+     * @param insuranceCoverage tỷ lệ BHYT chi trả (%) — vd 80
+     *
+     * patientCopayAmount = finalAmount − (finalAmount × coverage%)
+     * Số tiền cần thu = patientCopayAmount khi có BHYT, ngược lại = finalAmount.
+     */
+    @Transactional
+    public BillingResponseDTO pay(UUID billId, BigDecimal paidAmount, PaymentMethod method,
+                                  Boolean insuranceApplied, String insuranceNumber, BigDecimal insuranceCoverage) {
+        if (!hasRole("TIEP_TAN") && !hasRole("ADMIN"))
+            throw new AccessDeniedException("Chỉ lễ tân và quản trị viên được thu tiền");
 
         BillingRecord billing = billingRepo.findById(billId)
                 .orElseThrow(() -> new RuntimeException("Hóa đơn không tồn tại"));
@@ -151,17 +242,39 @@ public class BillingService {
         if (billing.getPaymentStatus() == PaymentStatus.Paid)
             throw new RuntimeException("Hóa đơn đã thanh toán");
 
+        // Áp dụng BHYT nếu có yêu cầu
+        if (insuranceApplied != null) {
+            billing.setInsuranceApplied(insuranceApplied);
+            billing.setInsuranceNumber(insuranceNumber);
+            billing.setInsuranceCoverage(insuranceApplied
+                    ? (insuranceCoverage != null ? insuranceCoverage : BigDecimal.ZERO)
+                    : BigDecimal.ZERO);
+        }
+        recalcInsurance(billing);
+
+        // Số tiền bệnh nhân cần trả (phần BHYT bảo lãnh không thu)
+        BigDecimal amountDue = Boolean.TRUE.equals(billing.getInsuranceApplied())
+                && billing.getPatientCopayAmount() != null
+                && billing.getInsuranceCoverage() != null
+                && billing.getInsuranceCoverage().compareTo(BigDecimal.ZERO) > 0
+                        ? billing.getPatientCopayAmount()
+                        : billing.getFinalAmount();
+
         BigDecimal newPaid = billing.getAmountPaid().add(paidAmount);
-        if (newPaid.compareTo(billing.getFinalAmount()) > 0)
-            throw new RuntimeException("Số tiền thanh toán vượt quá công nợ");
+        if (newPaid.compareTo(amountDue) > 0)
+            throw new RuntimeException("Số tiền thanh toán vượt quá công nợ bệnh nhân phải trả");
 
         billing.setAmountPaid(newPaid);
         billing.setPaymentMethod(method);
 
-        if (newPaid.compareTo(billing.getFinalAmount()) >= 0) {
-            billing.setAmountPaid(billing.getFinalAmount());
+        if (newPaid.compareTo(amountDue) >= 0) {
+            billing.setAmountPaid(amountDue);
             billing.setPaymentStatus(PaymentStatus.Paid);
+            billing.setInvoiceStage(BillingRecord.InvoiceStage.PAID);
             billing.setPaidAt(LocalDateTime.now());
+        } else if (billing.getInvoiceStage() == BillingRecord.InvoiceStage.DRAFT) {
+            // Thanh toán một phần → hóa đơn đã được chốt
+            billing.setInvoiceStage(BillingRecord.InvoiceStage.CONFIRMED);
         }
 
         billingRepo.save(billing);
@@ -265,7 +378,12 @@ public class BillingService {
                         d.getDescription()))
                 .toList();
 
-        BigDecimal remaining = b.getFinalAmount().subtract(b.getAmountPaid()).max(BigDecimal.ZERO);
+        BigDecimal remaining;
+        if (Boolean.TRUE.equals(b.getInsuranceApplied()) && b.getPatientCopayAmount() != null) {
+            remaining = b.getPatientCopayAmount().subtract(b.getAmountPaid()).max(BigDecimal.ZERO);
+        } else {
+            remaining = b.getFinalAmount().subtract(b.getAmountPaid()).max(BigDecimal.ZERO);
+        }
 
         return new BillingResponseDTO(
                 b.getBillId(),
@@ -280,7 +398,12 @@ public class BillingService {
                 b.getPaymentMethod(),
                 b.getPaymentStatus(),
                 b.getPaidAt(),
-                items
+                items,
+                b.getInvoiceStage() != null ? b.getInvoiceStage().name() : null,
+                b.getInsuranceApplied(),
+                b.getInsuranceNumber(),
+                b.getInsuranceCoverage(),
+                b.getPatientCopayAmount()
         );
     }
 

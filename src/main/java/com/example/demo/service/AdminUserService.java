@@ -1,5 +1,7 @@
 package com.example.demo.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.example.demo.dto.CreateUserRequest;
 import com.example.demo.dto.UpdateUserRequest;
 import com.example.demo.dto.UpdateUserRolesRequest;
@@ -33,6 +35,8 @@ import java.util.stream.Collectors;
 @Service
 @Transactional
 public class AdminUserService {
+
+    private static final Logger log = LoggerFactory.getLogger(AdminUserService.class);
 
     @Autowired
     private UserRepository userRepository;
@@ -322,7 +326,7 @@ public class AdminUserService {
                         try {
                             return ur.getRole().getName();
                         } catch (Exception e) {
-                            System.err.println("Error getting role name: " + e.getMessage());
+                            log.error("Error getting role name: " + e.getMessage());
                             return null;
                         }
                     })
@@ -330,7 +334,7 @@ public class AdminUserService {
                     .collect(Collectors.toList());
         } catch (Exception e) {
             // If there's an error fetching roles, just return empty list
-            System.err.println("Error fetching roles for user " + userId + ": " + e.getMessage());
+            log.error("Error fetching roles for user " + userId + ": " + e.getMessage());
             e.printStackTrace();
         }
 

@@ -48,6 +48,38 @@ public class BillingRecord {
     @Column(name = "payment_status", nullable = false)
     private PaymentStatus paymentStatus = PaymentStatus.Pending;
 
+    /**
+     * Task 3.7 — Vòng đời hóa đơn: DRAFT (tự tích lũy charge từ chỉ định)
+     * → CONFIRMED (lễ tân chốt tiền) → PAID (thu đủ tiền, đồng bộ paymentStatus).
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "invoice_stage", length = 20, nullable = false)
+    @Builder.Default
+    private InvoiceStage invoiceStage = InvoiceStage.DRAFT;
+
+    /** Chế độ giai đoạn hóa đơn (Task 3.7) */
+    public enum InvoiceStage {
+        DRAFT, CONFIRMED, PAID
+    }
+
+    // ==================== BHYT (Task 3.7) ====================
+
+    /** Có áp dụng bảo hiểm y tế hay không */
+    @Column(name = "insurance_applied")
+    private Boolean insuranceApplied = false;
+
+    /** Mã thẻ BHYT khi áp dụng */
+    @Column(name = "insurance_number", length = 30)
+    private String insuranceNumber;
+
+    /** Tỷ lệ BHYT chi trả (%) — vd 80 */
+    @Column(name = "insurance_coverage", precision = 5, scale = 2)
+    private BigDecimal insuranceCoverage = BigDecimal.ZERO;
+
+    /** Số tiền bệnh nhân thực trả = finalAmount − (finalAmount × coverage%) */
+    @Column(name = "patient_copay_amount", precision = 10, scale = 2)
+    private BigDecimal patientCopayAmount;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

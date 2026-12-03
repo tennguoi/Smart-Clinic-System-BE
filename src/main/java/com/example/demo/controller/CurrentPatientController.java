@@ -12,7 +12,7 @@ import com.example.demo.repository.QueueRepository;
 import com.example.demo.repository.UserRepository;
 import com.example.demo.service.MedicalRecordService;
 import com.example.demo.service.QueueService;
-import com.example.demo.service.RoomService;
+import com.example.demo.service.ExaminationRoomService;
 import com.example.demo.service.BillingService;
 import lombok.RequiredArgsConstructor;
 import jakarta.validation.Valid;
@@ -37,7 +37,7 @@ public class CurrentPatientController {
     private final QueueRepository queueRepository;
     private final QueueService queueService;
     private final UserRepository userRepository;
-    private final RoomService roomService;
+    private final ExaminationRoomService examinationRoomService;
     private final MedicalRecordService medicalRecordService;
     private final BillingService billingService;
 
@@ -136,7 +136,12 @@ public ResponseEntity<Page<QueuePatientResponse>> getWaitingPatientsPaged(
                 .findByDoctorIdAndIsActiveTrue(doctor.getUserId())
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy phòng khám"));
 
-        ApiResponse<RoomResponse> result = roomService.completeExamination(room.getRoomId());
+        // Ràng buộc: hồ sơ phải có chẩn đoán trước khi hoàn tất khám, sau đó ký số (Task 2.6)
+        if (room.getCurrentQueueId() != null) {
+            medicalRecordService.completeExamination(room.getCurrentQueueId(), doctor);
+        }
+
+        ApiResponse<RoomResponse> result = examinationRoomService.completeExamination(room.getRoomId());
         return ResponseEntity.ok(result);
     }
 
@@ -254,37 +259,10 @@ public ResponseEntity<Page<QueuePatientResponse>> getWaitingPatientsPaged(
         }
     }
 
-    @PostMapping("/create-invoice")
-    public ResponseEntity<?> createInvoiceFromCurrentExamination() {
-        User doctor = getCurrentUser();
-        if (doctor == null) {
-            return ResponseEntity.status(401).body("Unauthorized");
-        }
-
-        ExaminationRoom room = examinationRoomRepository
-                .findByDoctorIdAndIsActiveTrue(doctor.getUserId())
-                .orElse(null);
-
-        if (room == null || room.getCurrentQueueId() == null) {
-            return ResponseEntity.badRequest().body("Không có bệnh nhân đang khám");
-        }
-
-        try {
-            ExaminationSummaryResponse summary = medicalRecordService
-                    .getCurrentExaminationSummary(room.getCurrentQueueId(), doctor);
-
-            if (summary.services() == null || summary.services().isEmpty()) {
-                return ResponseEntity.badRequest().body("Chưa chỉ định dịch vụ nào để tạo hóa đơn");
-            }
-
-            BillingResponseDTO invoice = billingService.createInvoiceFromExaminationSummary(summary, doctor);
-            return ResponseEntity.ok(invoice);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
-        }
-    }
-
     // ================== API GỌI BỆNH NHÂN TIẾP THEO ==================
+    // (Task 3.7: ĐÃ GỠ endpoint /create-invoice — bác sĩ không tự tạo hóa đơn.
+    //  Chi phí tự động sinh vào hóa đơn nháp ngay khi chỉ định dịch vụ qua
+    //  BillingService.addServiceCharge; lễ tân chốt & thu tiền tại /api/billing.)
 
     /**
      * Gọi bệnh nhân tiếp theo trong phòng
@@ -302,7 +280,7 @@ public ResponseEntity<Page<QueuePatientResponse>> getWaitingPatientsPaged(
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy phòng khám"));
 
         try {
-            ApiResponse<QueuePatientResponse> result = roomService.callNextPatient(room.getRoomId());
+            ApiResponse<QueuePatientResponse> result = examinationRoomService.callNextPatient(room.getRoomId());
             return ResponseEntity.ok(result);
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));

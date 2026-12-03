@@ -22,5 +22,11 @@ public record BillingResponseDTO(
         PaymentMethod paymentMethod,
         PaymentStatus paymentStatus,
         LocalDateTime paidAt,
-        List<BillingItemResponseDTO> items
+        List<BillingItemResponseDTO> items,
+        // ===== Task 3.7: vòng đời + BHYT =====
+        String invoiceStage,            // DRAFT | CONFIRMED | PAID
+        Boolean insuranceApplied,
+        String insuranceNumber,
+        BigDecimal insuranceCoverage,
+        BigDecimal patientCopayAmount
 ) {}

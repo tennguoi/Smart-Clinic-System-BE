@@ -28,16 +28,19 @@ public class DoctorMedicalRecordController {
     private final MedicalRecordService medicalRecordService;
     private final PdfExportService pdfExportService;
     private final MedicalRecordRepository medicalRecordRepository;
-    private final JwtUtil jwtUtil;;
+    private final JwtUtil jwtUtil;
+    private final com.example.demo.repository.UserRepository userRepository;
 
     public DoctorMedicalRecordController(MedicalRecordService medicalRecordService,
             PdfExportService pdfExportService,
             MedicalRecordRepository medicalRecordRepository,
-            JwtUtil jwtUtil) {
+            JwtUtil jwtUtil,
+            com.example.demo.repository.UserRepository userRepository) {
         this.medicalRecordService = medicalRecordService;
         this.pdfExportService = pdfExportService;
         this.medicalRecordRepository = medicalRecordRepository;
         this.jwtUtil = jwtUtil;
+        this.userRepository = userRepository;
     }
 
     @GetMapping("/search")
@@ -103,12 +106,17 @@ public class DoctorMedicalRecordController {
 
     @PostMapping("/prescription")
     public ResponseEntity<?> addPrescription(@Valid @RequestBody AddPrescriptionRequest request) {
-        try {
-            medicalRecordService.addPrescriptionToRecord(request);
-            return new ResponseEntity<>(HttpStatus.CREATED);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
-        }
+        medicalRecordService.addPrescriptionToRecord(request);
+        return new ResponseEntity<>(HttpStatus.CREATED);
+    }
+
+    /**
+     * Lưu đơn thuốc có cấu trúc (Task 2.7)
+     */
+    @PostMapping("/prescription-structured")
+    public ResponseEntity<com.example.demo.dto.prescription.PrescriptionResponse> saveStructuredPrescription(
+            @Valid @RequestBody com.example.demo.dto.prescription.StructuredPrescriptionRequest request) {
+        return ResponseEntity.ok(medicalRecordService.saveStructuredPrescription(request));
     }
 
     @GetMapping("/patient/{patientId}")
@@ -147,21 +155,49 @@ public class DoctorMedicalRecordController {
     public ResponseEntity<MedicalRecordDetailResponse> updateRecord(
             @PathVariable UUID recordId,
             @Valid @RequestBody UpdateMedicalRecordRequest request) {
-        try {
-            return ResponseEntity.ok(medicalRecordService.updateRecord(recordId, request));
-        } catch (RuntimeException e) {
-            return ResponseEntity.badRequest().build();
-        }
+        // Không bọc try/catch để RecordLockedException -> 409 được GlobalExceptionHandler xử lý
+        return ResponseEntity.ok(medicalRecordService.updateRecord(recordId, request));
     }
 
     @DeleteMapping("/{recordId}")
-    public ResponseEntity<?> deleteRecord(@PathVariable UUID recordId) {
-        try {
-            medicalRecordService.deleteRecord(recordId);
-            return ResponseEntity.ok().build();
-        } catch (RuntimeException e) {
-            return ResponseEntity.notFound().build();
+    public ResponseEntity<Void> deleteRecord(@PathVariable UUID recordId) {
+        medicalRecordService.deleteRecord(recordId);
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * Ký số & hoàn tất hồ sơ bệnh án (Task 2.6)
+     */
+    @PostMapping("/{recordId}/sign")
+    public ResponseEntity<MedicalRecordDetailResponse> signRecord(@PathVariable UUID recordId) {
+        return ResponseEntity.ok(medicalRecordService.sign(recordId, currentUser()));
+    }
+
+    /**
+     * Khóa vĩnh viễn hồ sơ (chỉ Admin)
+     */
+    @PostMapping("/{recordId}/lock")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<MedicalRecordDetailResponse> lockRecord(@PathVariable UUID recordId) {
+        return ResponseEntity.ok(medicalRecordService.lock(recordId, currentUser()));
+    }
+
+    /**
+     * Khôi phục hồ sơ đã lưu trữ (chỉ Admin)
+     */
+    @PostMapping("/{recordId}/restore")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Void> restoreRecord(@PathVariable UUID recordId) {
+        medicalRecordService.restore(recordId);
+        return ResponseEntity.ok().build();
+    }
+
+    private com.example.demo.entity.User currentUser() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth.getName() == null) {
+            return null;
         }
+        return userRepository.findByEmail(auth.getName()).orElse(null);
     }
 
     // Export PDF phiếu khám bệnh

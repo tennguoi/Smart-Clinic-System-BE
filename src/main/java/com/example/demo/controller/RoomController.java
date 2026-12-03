@@ -4,21 +4,26 @@ import com.example.demo.dto.ApiResponse;
 import com.example.demo.dto.AssignRoomRequest;
 import com.example.demo.dto.QueuePatientResponse;
 import com.example.demo.dto.RoomResponse;
-import com.example.demo.service.RoomService;
+import com.example.demo.service.ExaminationRoomService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.UUID;
 
+/**
+ * API phòng khám cho lễ tân — dùng ExaminationRoomService làm nguồn duy nhất
+ * (Task 2.4: đã hợp nhất RoomService vào ExaminationRoomService).
+ */
 @RestController
 @RequestMapping("/api/reception/rooms")
+@PreAuthorize("hasAnyRole('TIEP_TAN', 'ADMIN')")
 @RequiredArgsConstructor
-
 public class RoomController {
 
-    private final RoomService roomService;
+    private final ExaminationRoomService examinationRoomService;
 
     /**
      * Lấy tất cả phòng khám đang hoạt động
@@ -26,7 +31,7 @@ public class RoomController {
      */
     @GetMapping
     public ResponseEntity<ApiResponse<List<RoomResponse>>> getAllRooms() {
-        List<RoomResponse> rooms = roomService.getAllActiveRooms();
+        List<RoomResponse> rooms = examinationRoomService.getAllActiveRooms();
         return ResponseEntity.ok(ApiResponse.success(rooms));
     }
 
@@ -36,7 +41,7 @@ public class RoomController {
      */
     @GetMapping("/available")
     public ResponseEntity<ApiResponse<List<RoomResponse>>> getAvailableRooms() {
-        List<RoomResponse> rooms = roomService.getAvailableRooms();
+        List<RoomResponse> rooms = examinationRoomService.getAvailableRooms();
         return ResponseEntity.ok(ApiResponse.success(rooms));
     }
 
@@ -47,7 +52,7 @@ public class RoomController {
      */
     @GetMapping("/{roomId}")
     public ResponseEntity<ApiResponse<RoomResponse>> getRoomById(@PathVariable UUID roomId) {
-        RoomResponse room = roomService.getRoomById(roomId);
+        RoomResponse room = examinationRoomService.getRoomDetail(roomId);
         return ResponseEntity.ok(ApiResponse.success(room));
     }
 
@@ -58,7 +63,7 @@ public class RoomController {
     @PostMapping("/{roomId}/complete")
     public ResponseEntity<ApiResponse<RoomResponse>> completeExamination(
             @PathVariable UUID roomId) {
-        ApiResponse<RoomResponse> response = roomService.completeExamination(roomId);
+        ApiResponse<RoomResponse> response = examinationRoomService.completeExamination(roomId);
         return ResponseEntity.ok(response);
     }
 
@@ -69,7 +74,7 @@ public class RoomController {
     @PostMapping("/{roomId}/cancel")
     public ResponseEntity<ApiResponse<RoomResponse>> cancelRoomAssignment(
             @PathVariable UUID roomId) {
-        ApiResponse<RoomResponse> response = roomService.cancelRoomAssignment(roomId);
+        ApiResponse<RoomResponse> response = examinationRoomService.cancelRoomAssignment(roomId);
         return ResponseEntity.ok(response);
     }
 
@@ -80,7 +85,7 @@ public class RoomController {
     @GetMapping("/{roomId}/current-patient")
     public ResponseEntity<ApiResponse<QueuePatientResponse>> getCurrentPatient(
             @PathVariable UUID roomId) {
-        QueuePatientResponse patient = roomService.getCurrentPatientInRoom(roomId);
+        QueuePatientResponse patient = examinationRoomService.getCurrentPatientInRoom(roomId);
         if (patient == null) {
             return ResponseEntity.ok(ApiResponse.success("Phòng không có bệnh nhân", null));
         }
@@ -94,7 +99,7 @@ public class RoomController {
     @GetMapping("/{roomId}/history")
     public ResponseEntity<ApiResponse<List<QueuePatientResponse>>> getRoomHistory(
             @PathVariable UUID roomId) {
-        List<QueuePatientResponse> history = roomService.getRoomHistory(roomId);
+        List<QueuePatientResponse> history = examinationRoomService.getRoomHistory(roomId);
         return ResponseEntity.ok(ApiResponse.success(history));
     }
 
@@ -103,13 +108,13 @@ public class RoomController {
      * GET /api/rooms/statistics
      */
     @GetMapping("/statistics")
-    public ResponseEntity<ApiResponse<RoomService.RoomStatistics>> getStatistics() {
-        RoomService.RoomStatistics stats = roomService.getRoomStatistics();
+    public ResponseEntity<ApiResponse<ExaminationRoomService.RoomStatistics>> getStatistics() {
+        ExaminationRoomService.RoomStatistics stats = examinationRoomService.getRoomStatistics();
         return ResponseEntity.ok(ApiResponse.success(stats));
     }
     @PostMapping("/{roomId}/call-next")
     public ResponseEntity<ApiResponse<QueuePatientResponse>> callNextPatient(@PathVariable UUID roomId) {
-        var result = roomService.callNextPatient(roomId);
+        var result = examinationRoomService.callNextPatient(roomId);
         return ResponseEntity.ok(result);
     }
 }

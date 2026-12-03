@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -14,6 +15,9 @@ import java.util.UUID;
 public interface UserRepository extends JpaRepository<User, UUID> {
     Optional<User> findByEmail(String email);
     boolean existsByEmail(String email);
+
+    @Query("SELECT DISTINCT u FROM User u JOIN u.specialties s WHERE s.specialtyId = :specialtyId")
+    List<User> findBySpecialtyId(@Param("specialtyId") UUID specialtyId);
     @Modifying
     @Query("UPDATE User u SET u.otpCode = :otpCode, u.isVerified = false, u.twoFactorEnabled = true WHERE u.email = :email")
     void updateOtpForEmail(@Param("email") String email, @Param("otpCode") String otpCode);

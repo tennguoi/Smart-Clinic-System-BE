@@ -245,4 +245,20 @@ public interface QueueRepository extends JpaRepository<Queue, UUID> {
      * Tìm Queue theo danh sách status, sắp xếp theo priority và checkInTime
      */
     List<Queue> findByStatusInOrderByPriorityAscCheckInTimeAsc(List<Queue.QueueStatus> statuses);
+
+    // ============================= TASK 3.4 — BATCH FETCH (CHỐNG N+1) =============================
+
+    /**
+     * Nạp hàng loạt queue kèm toàn bộ quan hệ cần cho DTO (patient, phòng + bác sĩ, lịch hẹn)
+     * trong MỘT query duy nhất thay vì lazy-load từng quan hệ cho từng queue.
+     */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {
+            "patient", "assignedRoom", "assignedRoom.doctor", "appointment"
+    })
+    @Query("SELECT q FROM Queue q WHERE q.queueId IN :ids")
+    List<Queue> findAllWithDetailsByIds(@Param("ids") java.util.Collection<UUID> ids);
+
+    /** Kiểm tra hàng loạt: appointment nào đã có trong hàng chờ (dùng cho màn check-in) */
+    @Query("SELECT q.appointment.appointmentId FROM Queue q WHERE q.appointment.appointmentId IN :ids")
+    List<UUID> findAppointmentIdsInQueues(@Param("ids") java.util.Collection<UUID> appointmentIds);
 }

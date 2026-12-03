@@ -46,6 +46,9 @@ public interface BillingRecordRepository extends JpaRepository<BillingRecord, UU
     // ==================== TÌM HÓA ĐƠN THEO MEDICAL RECORD ====================
     Optional<BillingRecord> findByMedicalRecord_RecordId(UUID recordId);
 
+    // Task 3.7 — Tìm hóa đơn nháp (chưa thu tiền) của hồ sơ để tự tích lũy charge
+    Optional<BillingRecord> findByMedicalRecord_RecordIdAndPaymentStatus(UUID recordId, PaymentStatus paymentStatus);
+
     // ==================== DOANH THU ====================
     // Tính tổng doanh thu từ các hóa đơn đã thanh toán
     @Query("SELECT SUM(b.amountPaid) FROM BillingRecord b WHERE b.paymentStatus = 'Paid'")

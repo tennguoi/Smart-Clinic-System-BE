@@ -20,7 +20,7 @@ import com.example.demo.service.UserDetailsServiceImpl;
 
 @Configuration
 @EnableWebSecurity
-@EnableMethodSecurity
+@EnableMethodSecurity(prePostEnabled = true)
 public class SecurityConfig {
 
     @Autowired
@@ -61,20 +61,27 @@ public class SecurityConfig {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        // 1. Cụ thể trước — Public hoàn toàn
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers("/**").permitAll()
-                        .requestMatchers("/api/auth/**").permitAll()
-                        .requestMatchers("/api/public/**").permitAll()
-                        .requestMatchers("/api/chatbot/**").permitAll()
+                        .requestMatchers(
+                                "/api/auth/**",
+                                "/api/public/**",
+                                "/api/chatbot/**",
+                                "/api/specialties/**",
+                                "/api/medicines/**",
+                                "/webhook/**",
+                                "/uploads/**",
+                                "/error")
+                        .permitAll()
+                        // 2. Phân quyền theo role (defense-in-depth cùng @PreAuthorize)
+                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/api/doctor/**", "/api/doctors/**").hasAnyRole("BAC_SI", "ADMIN")
+                        .requestMatchers("/api/reception/**", "/api/receptionist/**", "/api/appointments/**")
+                        .hasAnyRole("TIEP_TAN", "ADMIN")
+                        .requestMatchers("/api/invoices/**", "/api/billing/**")
+                        .hasAnyRole("TIEP_TAN", "ADMIN", "BAC_SI")
                         .requestMatchers("/api/users/**").authenticated()
-                        .requestMatchers("/api/admin/**").hasAuthority("ROLE_ADMIN")
-                        .requestMatchers("/api/invoices/**").hasAnyAuthority("ROLE_BAC_SI", "ROLE_TIEP_TAN")
-                        .requestMatchers("/api/doctor/**").hasAnyAuthority("ROLE_BAC_SI", "ROLE_ADMIN")
-                        .requestMatchers("/api/doctors/**").hasAnyAuthority("ROLE_BAC_SI", "ROLE_ADMIN")
-                        .requestMatchers("/api/appointments/**").hasAnyAuthority("ROLE_TIEP_TAN", "ROLE_ADMIN")
-                        .requestMatchers("/api/reception/**").hasAnyAuthority("ROLE_TIEP_TAN", "ROLE_ADMIN")
-                        .requestMatchers("/api/receptionist/**").hasAnyAuthority("ROLE_TIEP_TAN", "ROLE_ADMIN")
-                        .requestMatchers("/webhook/**").permitAll()
+                        // 3. Cuối cùng — mọi request còn lại bắt buộc xác thực
                         .anyRequest().authenticated()
                 );
 

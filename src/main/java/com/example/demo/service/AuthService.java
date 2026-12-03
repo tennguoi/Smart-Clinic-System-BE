@@ -1,5 +1,7 @@
 package com.example.demo.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.example.demo.dto.*;
 import com.example.demo.dto.auth.*;
 import com.example.demo.entity.User;
@@ -28,6 +30,8 @@ import java.util.stream.Collectors;
 @Service
 @Transactional
 public class AuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
 
     @Autowired
     private UserRepository userRepository;
@@ -76,10 +80,10 @@ public class AuthService {
         // Gửi email
         try {
             emailService.sendOtpEmail(email, user.getFullName(), otp);
-            System.out.println("OTP sent to email: " + email + " - OTP: " + otp); // Debug log
+            log.info("OTP sent to email: " + email + " - OTP: " + otp); // Debug log
             return new GenericResponse(true, "OTP đã được gửi đến email của bạn để bật 2FA!");
         } catch (Exception e) {
-            System.err.println("Failed to send OTP email: " + e.getMessage());
+            log.error("Failed to send OTP email: " + e.getMessage());
             return new GenericResponse(false, "Không thể gửi email. Vui lòng thử lại!");
         }
     }
@@ -252,7 +256,7 @@ public class AuthService {
         user.setTwoFactorEnabled(true);
         userRepository.save(user);
 
-        System.out.println("2FA enabled successfully for: " + request.getEmail()); // Debug log
+        log.info("2FA enabled successfully for: " + request.getEmail()); // Debug log
         return new GenericResponse(true, "Xác thực 2FA đã được bật thành công!");
     }
 

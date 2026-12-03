@@ -5,6 +5,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Data
@@ -20,4 +22,10 @@ public class DoctorPublicResponse {
     private String bio;
     private Integer experienceYears;
     private String specialization; // Có thể thêm field này nếu cần
+
+    @Builder.Default
+    private List<String> specialties = new ArrayList<>(); // Tên các chuyên khoa (Task 2.1)
+
+    @Builder.Default
+    private List<UUID> specialtyIds = new ArrayList<>();
 }

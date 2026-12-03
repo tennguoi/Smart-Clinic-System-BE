@@ -1,5 +1,7 @@
 package com.example.demo.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.twilio.rest.api.v2010.account.Message;
 import com.twilio.type.PhoneNumber;
 import com.example.demo.config.TwilioConfig;
@@ -8,6 +10,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class SmsService {
 
+    private static final Logger log = LoggerFactory.getLogger(SmsService.class);
+
     private final TwilioConfig twilioConfig;
 
     public SmsService(TwilioConfig twilioConfig) {
@@ -15,18 +19,18 @@ public class SmsService {
     }
 
     public String sendSms(String phoneNumber, String message) {
-        System.out.println("================= SMS SERVICE CALLED =================");
-        System.out.println("Target Phone: " + phoneNumber);
-        System.out.println("Message: " + message);
-        System.out.println("Twilio Enabled: " + twilioConfig.isEnabled());
+        log.info("================= SMS SERVICE CALLED =================");
+        log.info("Target Phone: " + phoneNumber);
+        log.info("Message: " + message);
+        log.info("Twilio Enabled: " + twilioConfig.isEnabled());
         
         // Check if Twilio is disabled - MOCK mode
         if (!twilioConfig.isEnabled()) {
-            System.out.println("⚠ TWILIO IS DISABLED - RUNNING IN MOCK MODE");
-            System.out.println("========== SMS MOCK (disabled) ==========");
-            System.out.println("To: " + phoneNumber);
-            System.out.println("Message: " + message);
-            System.out.println("=========================================");
+            log.info("⚠ TWILIO IS DISABLED - RUNNING IN MOCK MODE");
+            log.info("========== SMS MOCK (disabled) ==========");
+            log.info("To: " + phoneNumber);
+            log.info("Message: " + message);
+            log.info("=========================================");
             return "MOCK_SMS_" + System.currentTimeMillis();
         }
 
@@ -35,12 +39,12 @@ public class SmsService {
         if (validatedPhone == null) {
             String errorMsg = "Invalid phone number format: " + phoneNumber + 
                             ". Expected format: 0824106982 or +84824106982";
-            System.err.println("✗ VALIDATION FAILED: " + errorMsg);
+            log.error("✗ VALIDATION FAILED: " + errorMsg);
             throw new IllegalArgumentException(errorMsg);
         }
 
-        System.out.println("✓ Phone validated: " + phoneNumber + " -> " + validatedPhone);
-        System.out.println("Using Twilio From Number: " + twilioConfig.getFromNumber());
+        log.info("✓ Phone validated: " + phoneNumber + " -> " + validatedPhone);
+        log.info("Using Twilio From Number: " + twilioConfig.getFromNumber());
 
         try {
             // Send via Twilio
@@ -50,33 +54,33 @@ public class SmsService {
                     message                                              // Message content
             ).create();
 
-            System.out.println("✓✓✓ SMS SENT SUCCESSFULLY VIA TWILIO ✓✓✓");
-            System.out.println("Twilio SID: " + twilioMsg.getSid());
-            System.out.println("Status: " + twilioMsg.getStatus());
-            System.out.println("To: " + twilioMsg.getTo());
-            System.out.println("From: " + twilioMsg.getFrom());
-            System.out.println("======================================================");
+            log.info("✓✓✓ SMS SENT SUCCESSFULLY VIA TWILIO ✓✓✓");
+            log.info("Twilio SID: " + twilioMsg.getSid());
+            log.info("Status: " + twilioMsg.getStatus());
+            log.info("To: " + twilioMsg.getTo());
+            log.info("From: " + twilioMsg.getFrom());
+            log.info("======================================================");
             
             return twilioMsg.getSid();
             
         } catch (com.twilio.exception.ApiException e) {
             // Twilio API specific errors
-            System.err.println("✗✗✗ TWILIO API ERROR ✗✗✗");
-            System.err.println("Error Code: " + e.getCode());
-            System.err.println("Error Message: " + e.getMessage());
-            System.err.println("More Info: " + e.getMoreInfo());
-            System.err.println("Status Code: " + e.getStatusCode());
+            log.error("✗✗✗ TWILIO API ERROR ✗✗✗");
+            log.error("Error Code: " + e.getCode());
+            log.error("Error Message: " + e.getMessage());
+            log.error("More Info: " + e.getMoreInfo());
+            log.error("Status Code: " + e.getStatusCode());
             e.printStackTrace();
             
             throw new RuntimeException("Twilio API Error [" + e.getCode() + "]: " + e.getMessage(), e);
             
         } catch (Exception e) {
             // General errors
-            System.err.println("✗✗✗ UNEXPECTED ERROR SENDING SMS ✗✗✗");
-            System.err.println("Error Type: " + e.getClass().getName());
-            System.err.println("Error Message: " + e.getMessage());
+            log.error("✗✗✗ UNEXPECTED ERROR SENDING SMS ✗✗✗");
+            log.error("Error Type: " + e.getClass().getName());
+            log.error("Error Message: " + e.getMessage());
             e.printStackTrace();
-            System.err.println("======================================================");
+            log.error("======================================================");
             
             throw new RuntimeException("Failed to send SMS to " + phoneNumber + ": " + e.getMessage(), e);
         }
@@ -91,35 +95,35 @@ public class SmsService {
      */
     private String validatePhoneNumber(String phone) {
         if (phone == null || phone.trim().isEmpty()) {
-            System.out.println("⚠ Phone is null or empty");
+            log.info("⚠ Phone is null or empty");
             return null;
         }
 
         // Remove spaces and special characters (except +)
         String cleaned = phone.replaceAll("[\\s()-]", "");
-        System.out.println("Phone after cleaning: " + cleaned);
+        log.info("Phone after cleaning: " + cleaned);
 
         // Convert to E.164 format for Vietnam (+84)
         if (cleaned.startsWith("0")) {
             // Vietnamese number: 0824106982 -> +84824106982
             String converted = "+84" + cleaned.substring(1);
-            System.out.println("Converted format (0xxx -> +84xxx): " + converted);
+            log.info("Converted format (0xxx -> +84xxx): " + converted);
             return converted;
             
         } else if (cleaned.startsWith("+84")) {
             // Already in E.164 format
-            System.out.println("Already in E.164 format: " + cleaned);
+            log.info("Already in E.164 format: " + cleaned);
             return cleaned;
             
         } else if (cleaned.startsWith("84")) {
             // Missing + sign: 84824106982 -> +84824106982
             String converted = "+" + cleaned;
-            System.out.println("Added + prefix: " + converted);
+            log.info("Added + prefix: " + converted);
             return converted;
         }
 
         // Invalid format
-        System.out.println("⚠ Invalid phone format: " + cleaned);
+        log.info("⚠ Invalid phone format: " + cleaned);
         return null;
     }
 

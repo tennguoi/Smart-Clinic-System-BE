@@ -31,5 +31,10 @@ public record AppointmentRequest(
 
         Boolean quickBook,
 
-        List<String> serviceIds
+        List<String> serviceIds,
+
+        // Bác sĩ + khung giờ khám (tùy chọn) — dùng để chống overbooking (Task 2.2)
+        java.util.UUID doctorId,
+
+        java.util.UUID timeSlotId
 ) {}

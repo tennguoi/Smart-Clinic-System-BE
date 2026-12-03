@@ -12,6 +12,12 @@ import java.util.UUID;
 public interface MedicalRecordServiceRepository extends JpaRepository<MedicalRecordServiceEntity, UUID> {
     List<MedicalRecordServiceEntity> findAllByMedicalRecord_RecordId(UUID recordId);
 
+    // Task 3.4 — Batch: nạp dịch vụ lâm sàng của nhiều hồ sơ trong MỘT query (chống N+1)
+    @Query("SELECT ms FROM MedicalRecordServiceEntity ms " +
+            "JOIN FETCH ms.service " +
+            "WHERE ms.medicalRecord.recordId IN :recordIds")
+    List<MedicalRecordServiceEntity> findAllByRecordIdsWithService(@Param("recordIds") java.util.Collection<UUID> recordIds);
+
     // Lấy tất cả các dịch vụ từ hồ sơ bệnh án hoàn thành (có services)
     @Query("SELECT mrs FROM MedicalRecordServiceEntity mrs " +
             "LEFT JOIN FETCH mrs.medicalRecord mr " +

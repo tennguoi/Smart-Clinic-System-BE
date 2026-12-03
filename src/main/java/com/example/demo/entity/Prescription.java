@@ -5,13 +5,19 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import com.example.demo.config.audit.AuditEntityListener;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.SQLRestriction;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Entity
+@EntityListeners(AuditEntityListener.class)
 @Table(name = "prescriptions") // Tên bảng (thường là số nhiều, chữ thường)
+@SQLRestriction("is_deleted = false")
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -56,4 +62,20 @@ public class Prescription {
     @CreationTimestamp
     @Column(name = "issued_at", updatable = false)
     private LocalDateTime issuedAt;
+
+    // ===== Đơn thuốc có cấu trúc (Task 2.7) =====
+    @OneToMany(mappedBy = "prescription", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @Builder.Default
+    private List<PrescriptionItem> items = new ArrayList<>();
+
+    // ===== Soft-delete =====
+    @Column(name = "is_deleted", nullable = false)
+    @Builder.Default
+    private Boolean isDeleted = false;
+
+    @Column(name = "deleted_at")
+    private LocalDateTime deletedAt;
+
+    @Column(name = "deleted_by", columnDefinition = "CHAR(36)")
+    private UUID deletedBy;
 }

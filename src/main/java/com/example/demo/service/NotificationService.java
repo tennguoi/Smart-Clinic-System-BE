@@ -1,5 +1,7 @@
 package com.example.demo.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.example.demo.entity.Appointment;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
@@ -11,8 +13,13 @@ import java.util.List;
 @Service
 public class NotificationService {
 
+    private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
+
     private final SmsService smsService;
     private final EmailService emailService;
+
+    @org.springframework.beans.factory.annotation.Value("${app.frontend-url:http://localhost:5173}")
+    private String frontendUrl;
 
     @Autowired
     public NotificationService(SmsService smsService, EmailService emailService) {
@@ -24,12 +31,12 @@ public class NotificationService {
      * Notify when booking is successful: SMS + Email immediately.
      */
     public void notifyBookingSuccess(Appointment appointment, List<String> serviceNames) {
-        System.out.println("========== NOTIFY BOOKING SUCCESS CALLED ==========");
-        System.out.println("Appointment Code: " + appointment.getAppointmentCode());
-        System.out.println("Email: " + appointment.getEmail());
-        System.out.println("Phone: " + appointment.getPhone());
+        log.info("========== NOTIFY BOOKING SUCCESS CALLED ==========");
+        log.info("Appointment Code: " + appointment.getAppointmentCode());
+        log.info("Email: " + appointment.getEmail());
+        log.info("Phone: " + appointment.getPhone());
         
-        String magicLink = "http://localhost:5173/appointments/tracking?code=" + appointment.getAppointmentCode();
+        String magicLink = frontendUrl + "/appointments/tracking?code=" + appointment.getAppointmentCode();
         
         // SMS - ALWAYS try to send if phone exists
         if (appointment.getPhone() != null && !appointment.getPhone().trim().isEmpty()) {
@@ -37,13 +44,13 @@ public class NotificationService {
                 String smsContent = "Dat lich thanh cong! Ma: " + appointment.getAppointmentCode() + 
                                   ". Xem chi tiet: " + magicLink;
                 smsService.sendSms(appointment.getPhone(), smsContent);
-                System.out.println("✓ SMS sent successfully to: " + appointment.getPhone());
+                log.info("✓ SMS sent successfully to: " + appointment.getPhone());
             } catch (Exception e) {
-                System.err.println("✗ ERROR sending SMS to " + appointment.getPhone() + ": " + e.getMessage());
+                log.error("✗ ERROR sending SMS to " + appointment.getPhone() + ": " + e.getMessage());
                 e.printStackTrace();
             }
         } else {
-            System.out.println("⚠ No phone number - skipping SMS");
+            log.info("⚠ No phone number - skipping SMS");
         }
 
         // Email
@@ -58,29 +65,29 @@ public class NotificationService {
                     serviceNames,
                     magicLink
                 );
-                System.out.println("✓ Email sent successfully to: " + appointment.getEmail());
+                log.info("✓ Email sent successfully to: " + appointment.getEmail());
             } catch (Exception e) {
-                System.err.println("✗ ERROR sending email to " + appointment.getEmail() + ": " + e.getMessage());
+                log.error("✗ ERROR sending email to " + appointment.getEmail() + ": " + e.getMessage());
                 e.printStackTrace();
             }
         } else {
-            System.out.println("⚠ No email - skipping email");
+            log.info("⚠ No email - skipping email");
         }
         
-        System.out.println("===================================================");
+        log.info("===================================================");
     }
 
     /**
      * Notify when appointment changes: SMS immediately, Email after 30s.
      */
     public void notifyAppointmentChange(Appointment appointment, LocalDateTime oldTime, LocalDateTime newTime) {
-        System.out.println("========== NOTIFY APPOINTMENT CHANGE CALLED ==========");
-        System.out.println("Appointment Code: " + appointment.getAppointmentCode());
-        System.out.println("Old Time: " + oldTime + " -> New Time: " + newTime);
-        System.out.println("Phone: " + appointment.getPhone());
-        System.out.println("Email: " + appointment.getEmail());
+        log.info("========== NOTIFY APPOINTMENT CHANGE CALLED ==========");
+        log.info("Appointment Code: " + appointment.getAppointmentCode());
+        log.info("Old Time: " + oldTime + " -> New Time: " + newTime);
+        log.info("Phone: " + appointment.getPhone());
+        log.info("Email: " + appointment.getEmail());
         
-        String magicLink = "http://localhost:5173/appointments/tracking?code=" + appointment.getAppointmentCode();
+        String magicLink = frontendUrl + "/appointments/tracking?code=" + appointment.getAppointmentCode();
 
         // SMS Immediate - ALWAYS try to send if phone exists
         if (appointment.getPhone() != null && !appointment.getPhone().trim().isEmpty()) {
@@ -88,37 +95,37 @@ public class NotificationService {
                 String smsContent = "Lich kham thay doi! Ma: " + appointment.getAppointmentCode() + 
                                   ". Gio moi: " + newTime + ". Chi tiet: " + magicLink;
                 smsService.sendSms(appointment.getPhone(), smsContent);
-                System.out.println("✓ SMS sent successfully to: " + appointment.getPhone());
+                log.info("✓ SMS sent successfully to: " + appointment.getPhone());
             } catch (Exception e) {
-                System.err.println("✗ ERROR sending SMS to " + appointment.getPhone() + ": " + e.getMessage());
+                log.error("✗ ERROR sending SMS to " + appointment.getPhone() + ": " + e.getMessage());
                 e.printStackTrace();
             }
         } else {
-            System.out.println("⚠ No phone number - skipping SMS");
+            log.info("⚠ No phone number - skipping SMS");
         }
 
         // Email Delayed
         if (appointment.getEmail() != null && !appointment.getEmail().trim().isEmpty()) {
-            System.out.println("Scheduling delayed email in 30 seconds...");
+            log.info("Scheduling delayed email in 30 seconds...");
             sendDelayedEmail(appointment, oldTime, newTime, magicLink);
         } else {
-            System.out.println("⚠ No email - skipping email");
+            log.info("⚠ No email - skipping email");
         }
         
-        System.out.println("======================================================");
+        log.info("======================================================");
     }
 
     /**
      * Notify when appointment status changes: SMS immediately, Email after 30s.
      */
     public void notifyStatusChange(Appointment appointment, String oldStatus, String newStatus) {
-        System.out.println("========== NOTIFY STATUS CHANGE CALLED ==========");
-        System.out.println("Appointment Code: " + appointment.getAppointmentCode());
-        System.out.println("Old Status: " + oldStatus + " -> New Status: " + newStatus);
-        System.out.println("Email: " + appointment.getEmail());
-        System.out.println("Phone: " + appointment.getPhone());
+        log.info("========== NOTIFY STATUS CHANGE CALLED ==========");
+        log.info("Appointment Code: " + appointment.getAppointmentCode());
+        log.info("Old Status: " + oldStatus + " -> New Status: " + newStatus);
+        log.info("Email: " + appointment.getEmail());
+        log.info("Phone: " + appointment.getPhone());
         
-        String magicLink = "http://localhost:5173/appointments/tracking?code=" + appointment.getAppointmentCode();
+        String magicLink = frontendUrl + "/appointments/tracking?code=" + appointment.getAppointmentCode();
 
         // SMS Immediate - ALWAYS try to send if phone exists
         if (appointment.getPhone() != null && !appointment.getPhone().trim().isEmpty()) {
@@ -126,24 +133,24 @@ public class NotificationService {
                 String smsContent = "Trang thai lich kham thay doi! Ma: " + appointment.getAppointmentCode() + 
                                   ". Trang thai moi: " + newStatus + ". Chi tiet: " + magicLink;
                 smsService.sendSms(appointment.getPhone(), smsContent);
-                System.out.println("✓ SMS sent successfully to: " + appointment.getPhone());
+                log.info("✓ SMS sent successfully to: " + appointment.getPhone());
             } catch (Exception e) {
-                System.err.println("✗ ERROR sending SMS to " + appointment.getPhone() + ": " + e.getMessage());
+                log.error("✗ ERROR sending SMS to " + appointment.getPhone() + ": " + e.getMessage());
                 e.printStackTrace();
             }
         } else {
-            System.out.println("⚠ No phone number - skipping SMS");
+            log.info("⚠ No phone number - skipping SMS");
         }
 
         // Email Delayed
         if (appointment.getEmail() != null && !appointment.getEmail().trim().isEmpty()) {
-            System.out.println("Scheduling delayed email in 30 seconds...");
+            log.info("Scheduling delayed email in 30 seconds...");
             sendDelayedStatusEmail(appointment, newStatus, magicLink);
         } else {
-            System.out.println("⚠ No email - skipping email");
+            log.info("⚠ No email - skipping email");
         }
         
-        System.out.println("=================================================");
+        log.info("=================================================");
     }
 
     @Async
@@ -158,12 +165,12 @@ public class NotificationService {
                 newTime,
                 magicLink
             );
-            System.out.println("✓ Delayed email sent successfully to: " + appointment.getEmail());
+            log.info("✓ Delayed email sent successfully to: " + appointment.getEmail());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            System.err.println("Delayed email interrupted: " + e.getMessage());
+            log.error("Delayed email interrupted: " + e.getMessage());
         } catch (Exception e) {
-            System.err.println("✗ ERROR sending delayed email: " + e.getMessage());
+            log.error("✗ ERROR sending delayed email: " + e.getMessage());
             e.printStackTrace();
         }
     }
@@ -197,12 +204,12 @@ public class NotificationService {
                     magicLink
                 );
             }
-            System.out.println("✓ Delayed status email sent successfully to: " + appointment.getEmail());
+            log.info("✓ Delayed status email sent successfully to: " + appointment.getEmail());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            System.err.println("Delayed email interrupted: " + e.getMessage());
+            log.error("Delayed email interrupted: " + e.getMessage());
         } catch (Exception e) {
-            System.err.println("✗ ERROR sending delayed status email: " + e.getMessage());
+            log.error("✗ ERROR sending delayed status email: " + e.getMessage());
             e.printStackTrace();
         }
     }
@@ -211,17 +218,17 @@ public class NotificationService {
      * Send booking email notification only
      */
     public void sendBookingEmail(Appointment appointment, List<String> serviceNames) {
-        System.out.println("========== SENDING BOOKING EMAIL ==========");
-        System.out.println("Appointment Code: " + appointment.getAppointmentCode());
-        System.out.println("Email: " + appointment.getEmail());
+        log.info("========== SENDING BOOKING EMAIL ==========");
+        log.info("Appointment Code: " + appointment.getAppointmentCode());
+        log.info("Email: " + appointment.getEmail());
         
         if (appointment.getEmail() == null || appointment.getEmail().trim().isEmpty()) {
-            System.out.println("⚠ Email is empty - SKIPPING");
-            System.out.println("===========================================");
+            log.info("⚠ Email is empty - SKIPPING");
+            log.info("===========================================");
             return;
         }
         
-        String magicLink = "http://localhost:5173/appointments/tracking?code=" + appointment.getAppointmentCode();
+        String magicLink = frontendUrl + "/appointments/tracking?code=" + appointment.getAppointmentCode();
         
         try {
             emailService.sendNewAppointmentNotification(
@@ -233,30 +240,30 @@ public class NotificationService {
                 serviceNames,
                 magicLink
             );
-            System.out.println("✓ Email sent successfully!");
+            log.info("✓ Email sent successfully!");
         } catch (Exception e) {
-            System.err.println("✗ ERROR sending email: " + e.getMessage());
+            log.error("✗ ERROR sending email: " + e.getMessage());
             e.printStackTrace();
             throw new RuntimeException("Failed to send booking email", e);
         }
-        System.out.println("===========================================");
+        log.info("===========================================");
     }
     
     /**
      * Send booking SMS notification only
      */
     public void sendBookingSms(Appointment appointment, List<String> serviceNames) {
-        System.out.println("========== SENDING BOOKING SMS ==========");
-        System.out.println("Appointment Code: " + appointment.getAppointmentCode());
-        System.out.println("Phone: " + appointment.getPhone());
+        log.info("========== SENDING BOOKING SMS ==========");
+        log.info("Appointment Code: " + appointment.getAppointmentCode());
+        log.info("Phone: " + appointment.getPhone());
         
         if (appointment.getPhone() == null || appointment.getPhone().trim().isEmpty()) {
-            System.out.println("⚠ Phone is empty - SKIPPING");
-            System.out.println("=========================================");
+            log.info("⚠ Phone is empty - SKIPPING");
+            log.info("=========================================");
             return;
         }
         
-        String magicLink = "http://localhost:5173/appointments/tracking?code=" + appointment.getAppointmentCode();
+        String magicLink = frontendUrl + "/appointments/tracking?code=" + appointment.getAppointmentCode();
         
         // Build service names string for SMS
         String servicesText = "";
@@ -269,12 +276,12 @@ public class NotificationService {
         
         try {
             String result = smsService.sendSms(appointment.getPhone(), smsContent);
-            System.out.println("✓ SMS sent successfully! SID: " + result);
+            log.info("✓ SMS sent successfully! SID: " + result);
         } catch (Exception e) {
-            System.err.println("✗ ERROR sending SMS: " + e.getMessage());
+            log.error("✗ ERROR sending SMS: " + e.getMessage());
             e.printStackTrace();
             throw new RuntimeException("Failed to send booking SMS to " + appointment.getPhone(), e);
         }
-        System.out.println("=========================================");
+        log.info("=========================================");
     }
 }

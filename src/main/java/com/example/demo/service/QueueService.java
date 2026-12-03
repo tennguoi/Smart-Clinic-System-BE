@@ -1,5 +1,6 @@
 package com.example.demo.service;
 
+import com.example.demo.dto.PublicQueueDisplayDTO;
 import com.example.demo.dto.QueuePatientResponse;
 import com.example.demo.dto.appointment.AppointmentCheckInDTO;
 import com.example.demo.entity.*;
@@ -11,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -26,6 +28,11 @@ public class QueueService {
     private final AppointmentRepository appointmentRepository;
     private final MedicalRecordRepository medicalRecordRepository;
     private final MedicalRecordServiceRepository medicalRecordServiceRepository;
+    private final QueueCounterRepository queueCounterRepository;
+
+    /** Giới hạn số mục trả về cho màn hình hiển thị công khai (TV sảnh) */
+    private static final int DISPLAY_MAX_SERVING = 8;
+    private static final int DISPLAY_MAX_WAITING = 24;
 
     // =================================================================
     // ✨ TÍNH NĂNG MỚI: TẠO HÀNG CHỜ TỪ LỊCH HẸN
@@ -65,7 +72,7 @@ public class QueueService {
 
         // 6. Tạo Queue
         Queue queue = Queue.builder()
-                .queueNumber(generateNextQueueNumber())
+                .queueNumber(issueNextQueueNumber("A"))
                 .patient(patient)
                 .appointment(appointment)
                 .priority(priority)
@@ -75,18 +82,17 @@ public class QueueService {
 
         Queue savedQueue = queueRepository.save(queue);
 
-        // 7. Tự động phân phòng tốt nhất
+        // 6b. Check-in thành công → cập nhật vòng đời appointment sang CHECKED_IN (Task 2.3)
+        appointment.setStatus(Appointment.Status.CheckedIn);
+        appointment.setCheckInAt(LocalDateTime.now());
+        appointmentRepository.save(appointment);
+
+        // 7. Gợi ý phòng — TUYỆT ĐỐI không tự động chuyển InProgress (Task 2.4).
+        // Bệnh nhân chỉ chuyển "Đang khám" khi bác sĩ bấm "Gọi bệnh nhân kế tiếp".
         ExaminationRoom bestRoom = findBestRoomForAssignment();
         if (bestRoom != null) {
             savedQueue.setAssignedRoom(bestRoom);
-            queueRepository.save(savedQueue);
-
-            long waitingInRoom = queueRepository.countByAssignedRoomAndStatus(
-                    bestRoom, Queue.QueueStatus.Waiting);
-
-            if (bestRoom.getCurrentQueueId() == null && waitingInRoom == 0) {
-                startExamination(savedQueue, bestRoom);
-            }
+            savedQueue = queueRepository.save(savedQueue);
         }
 
         return mapToDto(savedQueue);
@@ -139,34 +145,27 @@ public class QueueService {
         LocalDateTime startOfDay = LocalDateTime.now().withHour(0).withMinute(0).withSecond(0);
         LocalDateTime endOfDay = LocalDateTime.now().withHour(23).withMinute(59).withSecond(59);
 
+        // Task 3.4 — 1 query nạp appointment + services (JOIN FETCH), 1 query kiểm tra hasCheckedIn
         List<Appointment> appointments = appointmentRepository
-                .findByStatusAndAppointmentTimeBetween(
-                        Appointment.Status.Confirmed,
-                        startOfDay,
-                        endOfDay);
+                .findByStatusAndTimeWithServices(Appointment.Status.Confirmed, startOfDay, endOfDay);
+
+        List<UUID> appointmentIds = appointments.stream().map(Appointment::getAppointmentId).toList();
+        Set<UUID> checkedInIds = appointmentIds.isEmpty() ? Set.of()
+                : new HashSet<>(queueRepository.findAppointmentIdsInQueues(appointmentIds));
 
         return appointments.stream()
                 .map(apt -> {
-                    boolean hasQueue = queueRepository.findByAppointmentId(apt.getAppointmentId()).isPresent();
+                    boolean hasQueue = checkedInIds.contains(apt.getAppointmentId());
 
-                    // XỬ LÝ DỊCH VỤ
+                    // XỬ LÝ DỊCH VỤ (ManyToMany chuẩn hóa — Task 2.8, đã fetch sẵn)
                     List<AppointmentCheckInDTO.ServiceInfo> serviceList = new ArrayList<>();
-                    if (apt.getServiceIds() != null && !apt.getServiceIds().trim().isEmpty()) {
-                        List<String> serviceIdStrList = Arrays.stream(apt.getServiceIds().split(","))
-                                .map(String::trim)
-                                .filter(s -> !s.isEmpty())
+                    if (apt.getServices() != null && !apt.getServices().isEmpty()) {
+                        serviceList = apt.getServices().stream()
+                                .map(s -> AppointmentCheckInDTO.ServiceInfo.builder()
+                                        .serviceId(s.getServiceId().toString())
+                                        .name(s.getName())
+                                        .build())
                                 .toList();
-
-                        if (!serviceIdStrList.isEmpty()) {
-                            List<com.example.demo.entity.Service> services = serviceRepository
-                                    .findAllById(serviceIdStrList);
-                            serviceList = services.stream()
-                                    .map(s -> AppointmentCheckInDTO.ServiceInfo.builder()
-                                            .serviceId(s.getServiceId().toString())
-                                            .name(s.getName())
-                                            .build())
-                                    .toList();
-                        }
                     }
 
                     return AppointmentCheckInDTO.builder()
@@ -243,7 +242,7 @@ public class QueueService {
 
         // 5. Tạo Queue
         Queue queue = Queue.builder()
-                .queueNumber(generateNextQueueNumber())
+                .queueNumber(issueNextQueueNumber("N"))
                 .patient(patient)
                 .priority(priority)
                 .status(Queue.QueueStatus.Waiting)
@@ -255,15 +254,10 @@ public class QueueService {
         // 6. Tự động phân phòng tốt nhất
         ExaminationRoom bestRoom = findBestRoomForAssignment();
         if (bestRoom != null) {
+            // CHỈ gợi ý phòng — TUYỆT ĐỐI không tự động chuyển InProgress (Task 2.4).
+            // Bệnh nhân chỉ chuyển "Đang khám" khi bác sĩ bấm "Gọi bệnh nhân kế tiếp".
             savedQueue.setAssignedRoom(bestRoom);
-            queueRepository.save(savedQueue);
-
-            long waitingInRoom = queueRepository.countByAssignedRoomAndStatus(
-                    bestRoom, Queue.QueueStatus.Waiting);
-
-            if (bestRoom.getCurrentQueueId() == null && waitingInRoom == 0) {
-                startExamination(savedQueue, bestRoom);
-            }
+            savedQueue = queueRepository.save(savedQueue);
         }
 
         return mapToDto(savedQueue);
@@ -297,7 +291,7 @@ public class QueueService {
 
         Queue.Priority priority = determinePriority(dto.getPriority());
         Queue queue = Queue.builder()
-                .queueNumber(generateNextQueueNumber())
+                .queueNumber(issueNextQueueNumber("N"))
                 .patient(patient)
                 .priority(priority)
                 .status(Queue.QueueStatus.Waiting)
@@ -308,15 +302,10 @@ public class QueueService {
 
         ExaminationRoom bestRoom = findBestRoomForAssignment();
         if (bestRoom != null) {
+            // CHỈ gợi ý phòng — TUYỆT ĐỐI không tự động chuyển InProgress (Task 2.4).
+            // Bệnh nhân chỉ chuyển "Đang khám" khi bác sĩ bấm "Gọi bệnh nhân kế tiếp".
             savedQueue.setAssignedRoom(bestRoom);
-            queueRepository.save(savedQueue);
-
-            long waitingInRoom = queueRepository.countByAssignedRoomAndStatus(
-                    bestRoom, Queue.QueueStatus.Waiting);
-
-            if (bestRoom.getCurrentQueueId() == null && waitingInRoom == 0) {
-                startExamination(savedQueue, bestRoom);
-            }
+            savedQueue = queueRepository.save(savedQueue);
         }
 
         return mapToDto(savedQueue);
@@ -355,8 +344,7 @@ public class QueueService {
 
         return queues.stream()
                 .sorted(this::compareQueuePriority)
-                .map(this::mapToDto)
-                .toList();
+                .collect(Collectors.collectingAndThen(Collectors.toList(), this::mapToDtos));
     }
 
    private int compareQueuePriority(Queue q1, Queue q2) {
@@ -390,8 +378,7 @@ public List<QueuePatientResponse> getWaitingPatientsByRoomSorted(UUID roomId) {
     // Sắp xếp lại theo đúng thứ tự: Emergency(1) -> Urgent(2) -> Normal(3)
     return queues.stream()
             .sorted(this::compareQueuePriority)
-            .map(this::mapToDto)
-            .toList();
+            .collect(Collectors.collectingAndThen(Collectors.toList(), this::mapToDtos));
 }
     public List<QueuePatientResponse> getWaitingPatientsByRoom(UUID roomId) {
         List<Queue> queues = queueRepository
@@ -400,8 +387,7 @@ public List<QueuePatientResponse> getWaitingPatientsByRoomSorted(UUID roomId) {
 
         return queues.stream()
                 .sorted(this::compareQueuePriority)
-                .map(this::mapToDto)
-                .toList();
+                .collect(Collectors.collectingAndThen(Collectors.toList(), this::mapToDtos));
     }
 
     // =================================================================
@@ -498,15 +484,92 @@ public List<QueuePatientResponse> getWaitingPatientsByRoomSorted(UUID roomId) {
         examinationRoomRepository.save(room);
     }
 
-    private String generateNextQueueNumber() {
-        Queue last = queueRepository.findTopByOrderByCreatedAtDesc();
-        int next = (last != null && last.getQueueNumber() != null)
-                ? Integer.parseInt(last.getQueueNumber().substring(1)) + 1
-                : 1;
-        return "A" + String.format("%03d", next);
+    /**
+     * Task 3.2 — Cấp số thứ tự ATOMIC qua bảng queue_counters (khóa dòng InnoDB).
+     * Không thể trùng số dù nhiều tiếp tân cấp số cùng lúc; tự reset về 001 mỗi ngày mới.
+     * Prefix: "A" = check-in từ lịch hẹn, "N" = bệnh nhân vãng lai (ngoại trú).
+     */
+    private String issueNextQueueNumber(String prefix) {
+        LocalDate today = LocalDate.now();
+        queueCounterRepository.upsertCounter(prefix, today);
+        Integer lastNumber = queueCounterRepository.getLastNumber(prefix, today);
+        if (lastNumber == null) {
+            // Phòng hờ cực hiếm (sync giữa 2 statement) — dùng 1
+            lastNumber = 1;
+        }
+        return prefix + String.format("%03d", lastNumber);
     }
 
     public QueuePatientResponse mapToDto(Queue queue) {
+        if (queue == null) {
+            return null;
+        }
+        return mapToDtos(List.of(queue)).get(0);
+    }
+
+    /**
+     * Task 3.4 — Map hàng loạt queue sang DTO với SỐ LƯỢNG QUERY CỐ ĐỊNH (không N+1):
+     * 1 query nạp queue + patient + phòng + bác sĩ + lịch hẹn (JOIN FETCH),
+     * 1 query nạp bệnh án theo queueIds, 1 query nạp dịch vụ lâm sàng theo recordIds.
+     * Trước đó: mỗi queue tốn 4-6 query riêng lẻ (50 hàng chờ → 250+ query).
+     */
+    public List<QueuePatientResponse> mapToDtos(List<Queue> queues) {
+        if (queues == null || queues.isEmpty()) {
+            return List.of();
+        }
+
+        List<UUID> queueIds = queues.stream().map(Queue::getQueueId).filter(Objects::nonNull).toList();
+
+        // 1 query — nạp đủ graph quan hệ
+        Map<UUID, Queue> fullById = queueRepository.findAllWithDetailsByIds(queueIds).stream()
+                .collect(Collectors.toMap(Queue::getQueueId, q -> q, (a, b) -> a));
+
+        // 1 query — bệnh án liên quan theo queueId
+        Map<UUID, UUID> queueIdToRecordId = new HashMap<>();
+        if (!queueIds.isEmpty()) {
+            for (MedicalRecord record : medicalRecordRepository.findByQueueIdIn(queueIds)) {
+                if (record.getQueueId() != null) {
+                    queueIdToRecordId.putIfAbsent(record.getQueueId(), record.getRecordId());
+                }
+            }
+        }
+
+        // 1 query — dịch vụ lâm sàng kèm thông tin service (JOIN FETCH)
+        Map<UUID, List<MedicalRecordServiceEntity>> servicesByRecordId = new HashMap<>();
+        if (!queueIdToRecordId.isEmpty()) {
+            servicesByRecordId = medicalRecordServiceRepository
+                    .findAllByRecordIdsWithService(queueIdToRecordId.values()).stream()
+                    .collect(Collectors.groupingBy(ms -> ms.getMedicalRecord().getRecordId()));
+        }
+
+        List<QueuePatientResponse> responses = new ArrayList<>(queues.size());
+        for (Queue queue : queues) {
+            Queue enriched = fullById.getOrDefault(queue.getQueueId(), queue);
+            UUID recordId = queueIdToRecordId.get(queue.getQueueId());
+            List<com.example.demo.dto.ExaminationSummaryResponse.ExaminationServiceItem> services =
+                    recordId == null ? List.of() : toServiceItems(
+                            servicesByRecordId.getOrDefault(recordId, List.of()));
+            responses.add(buildResponse(enriched, services));
+        }
+        return responses;
+    }
+
+    private List<com.example.demo.dto.ExaminationSummaryResponse.ExaminationServiceItem> toServiceItems(
+            List<MedicalRecordServiceEntity> medicalRecordServices) {
+        return medicalRecordServices.stream()
+                .map(ms -> new com.example.demo.dto.ExaminationSummaryResponse.ExaminationServiceItem(
+                        ms.getService().getServiceId(),
+                        ms.getService().getName(),
+                        ms.getService().getCategory() != null ? ms.getService().getCategory().getDisplayName() : null,
+                        ms.getQuantity(),
+                        ms.getUnitPrice(),
+                        ms.getUnitPrice().multiply(java.math.BigDecimal.valueOf(ms.getQuantity())),
+                        ms.getNote()))
+                .collect(java.util.stream.Collectors.toList());
+    }
+
+    private QueuePatientResponse buildResponse(Queue queue,
+            List<com.example.demo.dto.ExaminationSummaryResponse.ExaminationServiceItem> services) {
         Patient p = queue.getPatient();
         ExaminationRoom room = queue.getAssignedRoom();
         Appointment appointment = queue.getAppointment();
@@ -527,7 +590,8 @@ public List<QueuePatientResponse> getWaitingPatientsByRoomSorted(UUID roomId) {
                 .idNumber(p.getIdNumber())
                 .insuranceNumber(p.getInsuranceNumber())
                 .notes(p.getNotes())
-                .hasAppointment(appointment != null);
+                .hasAppointment(appointment != null)
+                .services(services);
 
         if (room != null) {
             builder.roomId(room.getRoomId())
@@ -538,21 +602,6 @@ public List<QueuePatientResponse> getWaitingPatientsByRoomSorted(UUID roomId) {
         if (appointment != null) {
             builder.appointmentCode(appointment.getAppointmentCode());
         }
-
-        medicalRecordRepository.findByQueueId(queue.getQueueId()).ifPresent(record -> {
-            var services = medicalRecordServiceRepository.findAllByMedicalRecord_RecordId(record.getRecordId())
-                    .stream()
-                    .map(ms -> new com.example.demo.dto.ExaminationSummaryResponse.ExaminationServiceItem(
-                            ms.getService().getServiceId(),
-                            ms.getService().getName(),
-                            ms.getService().getCategory() != null ? ms.getService().getCategory().getDisplayName() : null,
-                            ms.getQuantity(),
-                            ms.getUnitPrice(),
-                            ms.getUnitPrice().multiply(java.math.BigDecimal.valueOf(ms.getQuantity())),
-                            ms.getNote()))
-                    .collect(java.util.stream.Collectors.toList());
-            builder.services(services);
-        });
 
         return builder.build();
     }
@@ -574,8 +623,7 @@ public List<QueuePatientResponse> getWaitingPatientsByRoomSorted(UUID roomId) {
     }
 
     public List<QueuePatientResponse> getCompletedQueues() {
-        return queueRepository.findByStatusOrderByEndTimeDesc(Queue.QueueStatus.Completed)
-                .stream().map(this::mapToDto).toList();
+        return mapToDtos(queueRepository.findByStatusOrderByEndTimeDesc(Queue.QueueStatus.Completed));
     }
 
     @Transactional
@@ -634,12 +682,20 @@ public List<QueuePatientResponse> getWaitingPatientsByRoomSorted(UUID roomId) {
     }
 
     public List<QueuePatientResponse> searchQueue(String phone, String status) {
-        return queueRepository.findAll().stream()
+        List<Queue> queues = (status == null || status.isBlank())
+                ? queueRepository.findAll()
+                : queueRepository.findByStatus(Queue.QueueStatus.valueOf(status.trim().toUpperCase()));
+
+        List<UUID> queueIds = queues.stream().map(Queue::getQueueId).toList();
+        Map<UUID, Queue> fullById = queueIds.isEmpty() ? Map.of()
+                : queueRepository.findAllWithDetailsByIds(queueIds).stream()
+                        .collect(Collectors.toMap(Queue::getQueueId, q -> q, (a, b) -> a));
+
+        return queues.stream()
+                .map(q -> fullById.getOrDefault(q.getQueueId(), q))
                 .filter(q -> phone == null || (q.getPatient() != null && q.getPatient().getPhone().contains(phone)))
-                .filter(q -> status == null || q.getStatus().name().equalsIgnoreCase(status))
                 .sorted(this::compareQueuePriority)
-                .map(this::mapToDto)
-                .collect(Collectors.toList());
+                .collect(Collectors.collectingAndThen(Collectors.toList(), this::mapToDtos));
     }
     public Page<QueuePatientResponse> getWaitingPatientsByRoomSortedPaginated(UUID roomId, Pageable pageable) {
     // Lấy tất cả bệnh nhân chờ
@@ -652,18 +708,81 @@ public List<QueuePatientResponse> getWaitingPatientsByRoomSorted(UUID roomId) {
             .sorted(this::compareQueuePriority)
             .toList();
 
-    // Tính toán phân trang
+    // Tính toán phân trang — chỉ map DTO cho trang hiện tại (Task 3.4)
     int start = (int) pageable.getOffset();
     int end = Math.min((start + pageable.getPageSize()), sortedQueues.size());
-    
-    List<QueuePatientResponse> pagedContent = sortedQueues
-            .subList(start, end)
-            .stream()
-            .map(this::mapToDto)
-            .toList();
+
+    List<QueuePatientResponse> pagedContent = start >= sortedQueues.size()
+            ? List.of()
+            : mapToDtos(sortedQueues.subList(start, end));
 
     // Trả về Page object
     return new PageImpl<>(pagedContent, pageable, sortedQueues.size());
 }
+
+    // =================================================================
+    // ✨ MÀN HÌNH HIỂN THỊ CÔNG KHAI (TV sảnh): GET /api/public/display/queue
+    // =================================================================
+
+    /**
+     * Tổng hợp dữ liệu cho bảng hiển thị hàng chờ ở sảnh (không cần đăng nhập):
+     * - nowServing: các số đang được khám (InProgress), kèm phòng + bác sĩ + tên đã che.
+     * - waiting: các số đang chờ, sắp theo ưu tiên rồi tới giờ check-in, tối đa 24 số.
+     * Chỉ expose dữ liệu tối thiểu, an toàn cho màn hình đặt ở nơi công cộng.
+     *
+     * @param includePatientName false = ẩn hẳn tên bệnh nhân (dù đã che) khỏi response
+     */
+    @Transactional(readOnly = true)
+    public PublicQueueDisplayDTO getPublicDisplayBoard(boolean includePatientName) {
+        // 1. Đang khám — nạp đủ quan hệ (phòng + bác sĩ + bệnh nhân) bằng batch fetch chống N+1
+        List<UUID> inProgressIds = queueRepository.findByStatus(Queue.QueueStatus.InProgress)
+                .stream().map(Queue::getQueueId).toList();
+
+        List<PublicQueueDisplayDTO.ServingEntry> nowServing = inProgressIds.isEmpty()
+                ? List.of()
+                : queueRepository.findAllWithDetailsByIds(inProgressIds).stream()
+                        .filter(q -> q.getAssignedRoom() != null)
+                        .sorted(Comparator.comparing(
+                                q -> q.getAssignedRoom().getRoomName(),
+                                Comparator.nullsLast(Comparator.naturalOrder())))
+                        .limit(DISPLAY_MAX_SERVING)
+                        .map(q -> new PublicQueueDisplayDTO.ServingEntry(
+                                q.getQueueNumber(),
+                                q.getAssignedRoom().getRoomName(),
+                                q.getAssignedRoom().getDoctor() != null
+                                        ? q.getAssignedRoom().getDoctor().getFullName()
+                                        : null,
+                                includePatientName
+                                        ? maskName(q.getPatient() != null ? q.getPatient().getFullName() : null)
+                                        : null,
+                                q.getPriority() != null ? q.getPriority().name() : null))
+                        .toList();
+
+        // 2. Đang chờ — đã sắp theo ưu tiên + giờ check-in từ repository
+        List<Queue> waitingQueues = queueRepository.findWaitingQueuesOrderedByPriority();
+        List<PublicQueueDisplayDTO.WaitingEntry> waiting = waitingQueues.stream()
+                .limit(DISPLAY_MAX_WAITING)
+                .map(q -> new PublicQueueDisplayDTO.WaitingEntry(
+                        q.getQueueNumber(),
+                        q.getPriority() != null ? q.getPriority().name() : null))
+                .toList();
+
+        return new PublicQueueDisplayDTO(nowServing, waiting, waitingQueues.size());
+    }
+
+    /**
+     * Che họ tên cho màn hình công khai: giữ họ + chữ cái đầu tên.
+     * "Nguyễn Văn An" -> "Nguyễn A."; tên một từ -> "A."
+     */
+    private String maskName(String fullName) {
+        if (fullName == null || fullName.isBlank()) {
+            return "";
+        }
+        String[] words = fullName.trim().split("\\s+");
+        if (words.length == 1) {
+            return words[0].charAt(0) + ".";
+        }
+        return words[0] + " " + words[words.length - 1].charAt(0) + ".";
+    }
 
 }

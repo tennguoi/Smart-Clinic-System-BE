@@ -2,6 +2,7 @@ package com.example.demo.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -10,6 +11,9 @@ import java.util.UUID;
         @Index(name = "idx_queue_status", columnList = "status"),
         @Index(name = "idx_queue_room", columnList = "assigned_room_id"),
         @Index(name = "idx_queue_checkin", columnList = "check_in_time")
+}, uniqueConstraints = {
+        // Task 3.2: chống trùng số phiếu trong cùng một ngày (an toàn tuyệt đối tầng DB)
+        @UniqueConstraint(name = "uq_queue_date_number", columnNames = {"queue_date", "queue_number"})
 })
 @Data
 @NoArgsConstructor
@@ -37,7 +41,11 @@ public class Queue {
 
     // --- Fields ---
     @Column(name = "queue_number", length = 20)
-    private String queueNumber;  // VD: A001, B015
+    private String queueNumber;  // VD: A001, N015
+
+    /** Ngày cấp số phiếu — dùng để reset số thứ tự mỗi ngày và làm khóa unique với queueNumber */
+    @Column(name = "queue_date", nullable = false)
+    private LocalDate queueDate;
 
     @Enumerated(EnumType.STRING)
     private Priority priority;   // Normal / Urgent / Emergency
@@ -53,10 +61,13 @@ public class Queue {
 
     private LocalDateTime createdAt;
 
-    // Auto set createdAt
+    // Auto set createdAt + queueDate
     @PrePersist
     public void onCreate() {
         this.createdAt = LocalDateTime.now();
+        if (this.queueDate == null) {
+            this.queueDate = LocalDate.now();
+        }
     }
 
     // === ENUMS ===

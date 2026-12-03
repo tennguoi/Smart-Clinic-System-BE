@@ -38,6 +38,11 @@ public class ExaminationRoom {
     @Builder.Default
     private RoomStatus status = RoomStatus.Available;
 
+    /** Optimistic lock chống 2 lễ tân phân 2 bệnh nhân vào cùng 1 phòng đồng thời. */
+    @Version
+    @Column(name = "version")
+    private Long version;
+
     @Column(name = "is_active", nullable = false)
     @Builder.Default
     private Boolean isActive = true;

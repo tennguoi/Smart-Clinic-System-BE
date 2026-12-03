@@ -7,6 +7,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import java.util.UUID;
+
 public record ReviewRequest(
     @NotNull(message = "Số sao đánh giá không được để trống")
     @Min(value = 1, message = "Đánh giá tối thiểu 1 sao")
@@ -21,5 +23,11 @@ public record ReviewRequest(
     String reviewerName,
 
     @Email(message = "Email không đúng định dạng")
-    String reviewerEmail
+    String reviewerEmail,
+
+    // ===== Task 3.5: xác thực đánh giá theo lượt khám =====
+    UUID queueId,
+
+    @Size(max = 30, message = "Mã lịch hẹn không được quá 30 ký tự")
+    String appointmentCode
 ) {}

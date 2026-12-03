@@ -76,4 +76,15 @@ public interface MedicalRecordRepository
 
         // ✅ NEW: Find by QueueID
         Optional<MedicalRecord> findByQueueId(UUID queueId);
+
+        // Task 3.4 — Batch: nạp bệnh án của nhiều lượt khám trong MỘT query (chống N+1)
+        List<MedicalRecord> findByQueueIdIn(java.util.Collection<UUID> queueIds);
+
+        /**
+         * Khôi phục hồ sơ đã soft-delete. Dùng native query để bỏ qua @SQLRestriction.
+         */
+        @org.springframework.data.jpa.repository.Modifying(clearAutomatically = true, flushAutomatically = true)
+        @Query(value = "UPDATE medical_records SET is_deleted = false, deleted_at = NULL, deleted_by = NULL "
+                        + "WHERE record_id = :recordId AND is_deleted = true", nativeQuery = true)
+        int restoreById(@Param("recordId") UUID recordId);
 }

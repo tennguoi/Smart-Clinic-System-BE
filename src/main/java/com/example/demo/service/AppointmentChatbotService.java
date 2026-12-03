@@ -23,6 +23,9 @@ public class AppointmentChatbotService {
     private final AppointmentChatbotRepository repository;
     private final EmailService emailService;
 
+    @org.springframework.beans.factory.annotation.Value("${app.frontend-url:http://localhost:5173}")
+    private String frontendUrl;
+
     private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
@@ -136,7 +139,7 @@ public class AppointmentChatbotService {
             }
 
             // Tạo magic link để tracking
-            String magicLink = "http://localhost:5173/appointments/tracking?code=" +
+            String magicLink = frontendUrl + "/appointments/tracking?code=" +
                     appointment.getAppointmentCode();
 
             // Gửi email với danh sách dịch vụ rỗng (chatbot không chọn dịch vụ)

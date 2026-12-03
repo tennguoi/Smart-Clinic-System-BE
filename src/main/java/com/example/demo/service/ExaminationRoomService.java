@@ -1,6 +1,9 @@
 package com.example.demo.service;
 
+import com.example.demo.dto.ApiResponse;
 import com.example.demo.dto.AssignRoomRequest;
+import com.example.demo.dto.QueuePatientResponse;
+import com.example.demo.dto.RoomResponse;
 import com.example.demo.dto.doctor.DoctorSimpleResponse;
 import com.example.demo.dto.ExaminationRoomRequest;
 import com.example.demo.dto.ExaminationRoomResponse;
@@ -13,6 +16,7 @@ import com.example.demo.repository.QueueRepository;
 import com.example.demo.repository.UserRepository;
 import com.example.demo.repository.UserRoleRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +27,17 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+/**
+ * Nguồn xử lý phòng khám DUY NHẤT (Task 2.4 — đã hợp nhất RoomService vào đây).
+ *
+ * Chứa toàn bộ nghiệp vụ: CRUD phòng, gán bác sĩ, phân bệnh nhân vào phòng,
+ * gọi bệnh nhân kế tiếp, hoàn tất khám, hủy phân phòng, thống kê.
+ *
+ * Luồng trạng thái chuẩn:
+ * - Phân phòng (assign): chỉ gán phòng cho queue, queue GIỮ Waiting, phòng KHÔNG đổi Occupied.
+ * - Gọi khám (call-next): queue → InProgress, phòng → Occupied.
+ * - Hoàn tất (complete): queue → Completed, phòng → Available.
+ */
 @Service
 @Transactional
 public class ExaminationRoomService {
@@ -38,6 +53,10 @@ public class ExaminationRoomService {
 
     @Autowired
     private QueueRepository queueRepository;
+
+    @Autowired
+    @Lazy
+    private QueueService queueService;
 
     public List<ExaminationRoomResponse> getAllRooms() {
         return roomRepository.findAll().stream()
@@ -235,6 +254,11 @@ public class ExaminationRoomService {
                 ));
     }
 
+    /**
+     * Phân bệnh nhân vào phòng (Task 2.4 — hành vi chuẩn):
+     * chỉ gán phòng cho queue, queue GIỮ nguyên Waiting, phòng KHÔNG chuyển Occupied.
+     * Bệnh nhân chỉ chuyển "Đang khám" khi bác sĩ bấm "Gọi bệnh nhân kế tiếp".
+     */
     @Transactional
     public ExaminationRoomResponse assignPatientToRoom(AssignRoomRequest request) {
         ExaminationRoom room = roomRepository.findById(request.getRoomId())
@@ -259,16 +283,189 @@ public class ExaminationRoomService {
             throw new RuntimeException("Bệnh nhân không ở trạng thái chờ khám (status: " + queue.getStatus() + ")");
         }
 
+        // CHỈ gán phòng — tuyệt đối không tự chuyển InProgress (Task 2.4)
         queue.setAssignedRoom(room);
-        queue.setStatus(Queue.QueueStatus.InProgress);
-        queue.setStartTime(LocalDateTime.now());
         queueRepository.save(queue);
 
-        room.setCurrentQueueId(queue.getQueueId());
-        room.setStatus(ExaminationRoom.RoomStatus.Occupied);
-        ExaminationRoom savedRoom = roomRepository.save(room);
+        return toResponse(room);
+    }
 
-        return toResponse(savedRoom);
+    // =====================================================================================
+    // PHẦN GỘP TỪ RoomService (Task 2.4 — hợp nhất nguồn xử lý phòng duy nhất)
+    // =====================================================================================
+
+    /** Danh sách phòng đang hoạt động (cho lễ tân) */
+    public List<RoomResponse> getAllActiveRooms() {
+        return roomRepository.findByIsActiveTrueOrderByRoomNameAsc().stream()
+                .map(this::mapToRoomResponse)
+                .toList();
+    }
+
+    /** Danh sách phòng trống có bác sĩ trực */
+    public List<RoomResponse> getAvailableRooms() {
+        return roomRepository.findByIsActiveTrue().stream()
+                .filter(r -> r.getDoctor() != null)
+                .map(this::mapToRoomResponse)
+                .toList();
+    }
+
+    /** Chi tiết phòng dạng RoomResponse (tên riêng để tránh trùng getRoomById) */
+    public RoomResponse getRoomDetail(UUID roomId) {
+        ExaminationRoom room = roomRepository.findById(roomId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy phòng khám"));
+        return mapToRoomResponse(room);
+    }
+
+    /**
+     * Gọi bệnh nhân kế tiếp trong phòng: hoàn tất người đang khám,
+     * chuyển người kế tiếp sang InProgress và khóa phòng (Occupied).
+     */
+    @Transactional
+    public ApiResponse<QueuePatientResponse> callNextPatient(UUID roomId) {
+        ExaminationRoom room = roomRepository.findById(roomId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy phòng khám"));
+
+        if (!room.getIsActive() || room.getDoctor() == null) {
+            return ApiResponse.error("Phòng khám không hoạt động hoặc chưa có bác sĩ");
+        }
+
+        List<Queue> waiting = queueRepository.findWaitingQueuesByRoomIdOrderedByPriority(roomId);
+
+        if (waiting.isEmpty()) {
+            return ApiResponse.error("Không còn bệnh nhân nào chờ trong phòng");
+        }
+
+        Queue next = waiting.get(0);
+
+        // Hoàn tất người đang khám (nếu có)
+        if (room.getCurrentQueueId() != null) {
+            queueRepository.findById(room.getCurrentQueueId())
+                    .ifPresent(current -> {
+                        current.setStatus(Queue.QueueStatus.Completed);
+                        current.setEndTime(LocalDateTime.now());
+                        queueRepository.save(current);
+                    });
+        }
+
+        // Gọi bệnh nhân mới
+        next.setStatus(Queue.QueueStatus.InProgress);
+        next.setStartTime(LocalDateTime.now());
+        queueRepository.save(next);
+
+        room.setCurrentQueueId(next.getQueueId());
+        room.setStatus(ExaminationRoom.RoomStatus.Occupied);
+        roomRepository.save(room);
+
+        return ApiResponse.success("Đã gọi bệnh nhân: " + next.getQueueNumber(), queueService.mapToDto(next));
+    }
+
+    /** Hoàn tất ca khám hiện tại — giải phóng phòng */
+    @Transactional
+    public ApiResponse<RoomResponse> completeExamination(UUID roomId) {
+        ExaminationRoom room = roomRepository.findById(roomId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy phòng khám"));
+
+        if (room.getCurrentQueueId() == null) {
+            return ApiResponse.error("Phòng không có bệnh nhân đang khám");
+        }
+
+        Queue current = queueRepository.findById(room.getCurrentQueueId())
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy bệnh nhân"));
+
+        current.setStatus(Queue.QueueStatus.Completed);
+        current.setEndTime(LocalDateTime.now());
+        queueRepository.save(current);
+
+        room.setCurrentQueueId(null);
+        room.setStatus(ExaminationRoom.RoomStatus.Available);
+        roomRepository.save(room);
+
+        return ApiResponse.success("Hoàn tất khám", mapToRoomResponse(room));
+    }
+
+    /** Hủy phân phòng — đưa bệnh nhân về hàng chờ, giải phóng phòng */
+    @Transactional
+    public ApiResponse<RoomResponse> cancelRoomAssignment(UUID roomId) {
+        ExaminationRoom room = roomRepository.findById(roomId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy phòng khám"));
+
+        if (room.getCurrentQueueId() == null) {
+            return ApiResponse.error("Phòng không có bệnh nhân nào");
+        }
+
+        Queue queue = queueRepository.findById(room.getCurrentQueueId())
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy thông tin khám"));
+
+        queue.setAssignedRoom(null);
+        queue.setStatus(Queue.QueueStatus.Waiting);
+        queue.setStartTime(null);
+        queueRepository.save(queue);
+
+        room.setCurrentQueueId(null);
+        room.setStatus(ExaminationRoom.RoomStatus.Available);
+        roomRepository.save(room);
+
+        return ApiResponse.success("Đã hủy phân phòng", mapToRoomResponse(room));
+    }
+
+    /** Bệnh nhân đang được khám trong phòng (null nếu không có) */
+    public QueuePatientResponse getCurrentPatientInRoom(UUID roomId) {
+        ExaminationRoom room = roomRepository.findById(roomId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy phòng khám"));
+
+        if (room.getCurrentQueueId() == null) return null;
+
+        return queueRepository.findById(room.getCurrentQueueId())
+                .map(queueService::mapToDto)
+                .orElse(null);
+    }
+
+    /** Lịch sử khám đã hoàn tất trong phòng */
+    public List<QueuePatientResponse> getRoomHistory(UUID roomId) {
+        return queueRepository.findByAssignedRoomRoomId(roomId)
+                .stream()
+                .filter(q -> q.getStatus() == Queue.QueueStatus.Completed)
+                .map(queueService::mapToDto)
+                .toList();
+    }
+
+    /** Thống kê tổng quan phòng khám */
+    public RoomStatistics getRoomStatistics() {
+        List<ExaminationRoom> allRooms = roomRepository.findByIsActiveTrue();
+        long available = allRooms.stream()
+                .filter(r -> r.getStatus() == ExaminationRoom.RoomStatus.Available)
+                .count();
+        long occupied = allRooms.size() - available;
+
+        return RoomStatistics.builder()
+                .totalRooms((int) allRooms.size())
+                .availableRooms((int) available)
+                .occupiedRooms((int) occupied)
+                .build();
+    }
+
+    private RoomResponse mapToRoomResponse(ExaminationRoom room) {
+        RoomResponse res = new RoomResponse();
+        res.setRoomId(room.getRoomId());
+        res.setRoomName(room.getRoomName());
+        res.setStatus(room.getStatus().name());
+        res.setIsActive(room.getIsActive());
+        res.setCurrentQueueId(room.getCurrentQueueId());
+
+        if (room.getDoctor() != null) {
+            res.setDoctorId(room.getDoctor().getUserId());
+            res.setDoctorName(room.getDoctor().getFullName());
+        }
+        return res;
+    }
+
+    /** Thống kê phòng khám (chuyển từ RoomService) */
+    @lombok.Data
+    @lombok.Builder
+    public static class RoomStatistics {
+        private int totalRooms;
+        private int availableRooms;
+        private int occupiedRooms;
     }
 
     private ExaminationRoomResponse toResponse(ExaminationRoom room) {

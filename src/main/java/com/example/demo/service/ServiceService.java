@@ -1,5 +1,7 @@
 package com.example.demo.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.example.demo.dto.ServiceRequest;
 import com.example.demo.dto.ServiceResponse;
 import com.example.demo.repository.ServiceRepository;
@@ -19,6 +21,8 @@ import java.util.UUID;
 
 @org.springframework.stereotype.Service
 public class ServiceService {
+
+    private static final Logger log = LoggerFactory.getLogger(ServiceService.class);
     private final ServiceRepository serviceRepository;
     private final String uploadDir = "uploads/services/";
 
@@ -209,7 +213,7 @@ public class ServiceService {
                 Files.deleteIfExists(filePath);
             }
         } catch (IOException e) {
-            System.err.println("Failed to delete photo: " + e.getMessage());
+            log.error("Failed to delete photo: " + e.getMessage());
         }
     }
 

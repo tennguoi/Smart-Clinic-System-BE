@@ -1,6 +1,7 @@
 // src/main/java/com/example/demo/entity/Invoice.java
 package com.example.demo.entity;
 
+import com.example.demo.config.audit.AuditEntityListener;
 import com.example.demo.enums.InvoiceStatus;
 import jakarta.persistence.*;
 import lombok.*;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.UUID;
 
 @Entity
+@EntityListeners(AuditEntityListener.class)
 @Table(name = "invoices")
 @Data
 @NoArgsConstructor

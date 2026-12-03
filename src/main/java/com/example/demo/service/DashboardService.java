@@ -263,16 +263,11 @@ public class DashboardService {
         Map<String, com.example.demo.entity.Service> serviceMap = new HashMap<>();
 
         for (Appointment apt : appointments) {
-            if (apt.getServiceIds() != null && !apt.getServiceIds().isEmpty()) {
-                String[] serviceIds = apt.getServiceIds().split(",");
-                for (String sid : serviceIds) {
-                    String serviceId = sid.trim();
+            if (apt.getServices() != null && !apt.getServices().isEmpty()) {
+                for (com.example.demo.entity.Service s : apt.getServices()) {
+                    String serviceId = s.getServiceId();
                     serviceCount.put(serviceId, serviceCount.getOrDefault(serviceId, 0L) + 1);
-                    
-                    // Lấy thông tin service nếu chưa có
-                    if (!serviceMap.containsKey(serviceId)) {
-                        serviceRepository.findById(serviceId).ifPresent(s -> serviceMap.put(serviceId, s));
-                    }
+                    serviceMap.putIfAbsent(serviceId, s);
                 }
             }
         }

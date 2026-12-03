@@ -2,10 +2,13 @@ package com.example.demo.entity;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
 
 import org.hibernate.annotations.GenericGenerator;
 
+import com.example.demo.config.audit.AuditEntityListener;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -15,6 +18,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 @Entity
+@EntityListeners(AuditEntityListener.class)
 @Table(name = "appointments", indexes = {
         @Index(name = "idx_appointment_code", columnList = "appointment_code", unique = true),
         @Index(name = "idx_status", columnList = "status")
@@ -61,8 +65,22 @@ public class Appointment {
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
 
-    @Column(name = "service_ids", columnDefinition = "TEXT")
-    private String serviceIds;
+    // ===== Dịch vụ đăng ký (ManyToMany chuẩn hóa, thay cho serviceIds CSV) =====
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(name = "appointment_services",
+            joinColumns = @JoinColumn(name = "appointment_id"),
+            inverseJoinColumns = @JoinColumn(name = "service_id"))
+    @Builder.Default
+    private Set<Service> services = new LinkedHashSet<>();
+
+    // ===== Bác sĩ phụ trách + khung giờ (chống overbooking) =====
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "doctor_id")
+    private User doctor;
+
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "time_slot_id", unique = true)
+    private DoctorTimeSlot timeSlot;
 
     @Column(name = "quick_book")
     private Boolean quickBook;
@@ -80,8 +98,25 @@ public class Appointment {
     @JoinColumn(name = "confirmed_by")
     private User confirmedBy;
 
+    // ===== Vòng đời 6 trạng thái =====
+    @Column(name = "cancel_reason", columnDefinition = "TEXT")
+    private String cancelReason;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "cancelled_by")
+    private User cancelledBy;
+
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+
+    @Column(name = "check_in_at")
+    private LocalDateTime checkInAt;
+
+    @Column(name = "completed_at")
+    private LocalDateTime completedAt;
+
     public enum Status {
-        Pending, Confirmed, Cancelled
+        Pending, Confirmed, CheckedIn, Completed, Cancelled, NoShow
     }
 
     @PrePersist

@@ -71,6 +71,14 @@ public class User {
     @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, fetch = FetchType.EAGER)
     private List<UserRole> userRoles = new ArrayList<>();
 
+    // Chuyên khoa của bác sĩ (nhiều-nhiều) — bảng trung gian doctor_specialties
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(name = "doctor_specialties",
+            joinColumns = @JoinColumn(name = "doctor_id"),
+            inverseJoinColumns = @JoinColumn(name = "specialty_id"))
+    @Builder.Default
+    private List<Specialty> specialties = new ArrayList<>();
+
     public enum Gender {
         male, female, other
     }

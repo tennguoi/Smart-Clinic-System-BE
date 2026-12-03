@@ -22,5 +22,12 @@ public record AppointmentResponse(
         List<ServiceResponse> services,
         LocalDateTime createdAt,
         LocalDateTime confirmedAt,
-        String confirmedByName
+        String confirmedByName,
+        // ===== Bổ sung cho vòng đời 6 trạng thái (Task 2.3) =====
+        UUID doctorId,
+        String doctorName,
+        String cancelReason,
+        LocalDateTime cancelledAt,
+        LocalDateTime checkInAt,
+        LocalDateTime completedAt
 ) {}

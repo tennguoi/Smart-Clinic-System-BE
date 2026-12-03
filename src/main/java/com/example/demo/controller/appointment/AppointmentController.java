@@ -1,6 +1,8 @@
 // src/main/java/com/example/demo/controller/AppointmentController.java
 package com.example.demo.controller.appointment;
 
+import com.example.demo.dto.AppointmentStatusRequest;
+import com.example.demo.dto.appointment.AppointmentHistoryResponse;
 import com.example.demo.dto.appointment.AppointmentRequest;
 import com.example.demo.dto.appointment.AppointmentResponse;
 import com.example.demo.entity.Appointment.Status;
@@ -11,6 +13,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -59,14 +62,27 @@ public class AppointmentController {
     }
 
     /**
-     * Lễ tân cập nhật trạng thái lịch hẹn
+     * Lễ tân cập nhật trạng thái lịch hẹn (hỗ trợ cả body {status, cancelReason} và query param).
      */
     @PatchMapping("/{id}/status")
     @PreAuthorize("hasAnyRole('ADMIN', 'TIEP_TAN')")
     public ResponseEntity<AppointmentResponse> updateStatus(
             @PathVariable UUID id,
-            @RequestParam Status status
+            @RequestBody(required = false) AppointmentStatusRequest body,
+            @RequestParam(required = false) Status status,
+            @RequestParam(required = false) String cancelReason
     ) {
-        return ResponseEntity.ok(service.updateStatus(id, status));
+        Status target = (body != null && body.status() != null) ? body.status() : status;
+        String reason = (body != null && body.cancelReason() != null) ? body.cancelReason() : cancelReason;
+        return ResponseEntity.ok(service.updateStatus(id, target, reason));
+    }
+
+    /**
+     * Lịch sử biến động trạng thái / dời giờ của lịch hẹn
+     */
+    @GetMapping("/{id}/history")
+    @PreAuthorize("hasAnyRole('ADMIN', 'TIEP_TAN')")
+    public ResponseEntity<List<AppointmentHistoryResponse>> history(@PathVariable UUID id) {
+        return ResponseEntity.ok(service.getHistory(id));
     }
 }

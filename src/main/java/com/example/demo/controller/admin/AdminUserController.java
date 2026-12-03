@@ -1,5 +1,7 @@
 package com.example.demo.controller.admin;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.example.demo.dto.CreateUserRequest;
 import com.example.demo.dto.UpdateUserRequest;
 import com.example.demo.dto.UpdateUserRolesRequest;
@@ -18,6 +20,8 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/admin/users")
 public class AdminUserController {
+
+    private static final Logger log = LoggerFactory.getLogger(AdminUserController.class);
 
     @Autowired
     private AdminUserService adminUserService;
@@ -56,7 +60,7 @@ public class AdminUserController {
             UserAdminResponse user = adminUserService.getUserById(userId);
             return ResponseEntity.ok(user);
         } catch (Exception e) {
-            System.err.println("Error fetching user " + userId + ": " + e.getMessage());
+            log.error("Error fetching user " + userId + ": " + e.getMessage());
             e.printStackTrace();
             throw e;
         }

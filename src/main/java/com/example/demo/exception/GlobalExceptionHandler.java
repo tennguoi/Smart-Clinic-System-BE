@@ -1,6 +1,9 @@
 package com.example.demo.exception;
 
 import com.example.demo.dto.ApiErrorResponse;
+import com.example.demo.exception.ConflictException;
+import com.example.demo.exception.RecordLockedException;
+import com.example.demo.exception.SlotAlreadyBookedException;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -96,6 +99,16 @@ public class GlobalExceptionHandler {
         log.warn("⚠️ ResponseStatusException: status={}, reason={}", ex.getStatusCode(), ex.getReason());
         ApiErrorResponse response = ApiErrorResponse.of(ex.getStatusCode().toString(), ex.getReason() != null ? ex.getReason() : ex.getMessage());
         return ResponseEntity.status(ex.getStatusCode()).body(response);
+    }
+
+    /**
+     * Bắt các lỗi xung đột (409 Conflict): trùng dữ liệu, slot đã bị đặt, hồ sơ đã khóa
+     */
+    @ExceptionHandler({ConflictException.class, SlotAlreadyBookedException.class, RecordLockedException.class})
+    public ResponseEntity<ApiErrorResponse> handleConflict(RuntimeException ex) {
+        log.warn("⚠️ Conflict: {}", ex.getMessage());
+        ApiErrorResponse response = ApiErrorResponse.of("CONFLICT", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
     }
 
     /**

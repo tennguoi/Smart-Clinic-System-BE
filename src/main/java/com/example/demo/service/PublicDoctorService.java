@@ -35,13 +35,22 @@ public class PublicDoctorService {
                             .stream()
                             .map(ur -> ur.getRole().getName())
                             .collect(Collectors.toList());
-                    return roleNames.contains("ROLE_DOCTOR") || roleNames.contains("role_doctor");
+                    return roleNames.contains("ROLE_DOCTOR") || roleNames.contains("role_doctor")
+                            || roleNames.contains("ROLE_BAC_SI") || roleNames.contains("role_bac_si");
                 })
                 .map(this::mapToDoctorPublicResponse)
                 .collect(Collectors.toList());
     }
 
     private DoctorPublicResponse mapToDoctorPublicResponse(User user) {
+        java.util.List<String> specialtyNames = new java.util.ArrayList<>();
+        java.util.List<java.util.UUID> specialtyIds = new java.util.ArrayList<>();
+        if (user.getSpecialties() != null) {
+            for (com.example.demo.entity.Specialty s : user.getSpecialties()) {
+                specialtyNames.add(s.getName());
+                specialtyIds.add(s.getSpecialtyId());
+            }
+        }
         return DoctorPublicResponse.builder()
                 .userId(user.getUserId())
                 .fullName(user.getFullName())
@@ -50,6 +59,8 @@ public class PublicDoctorService {
                 .photoUrl(user.getPhotoUrl())
                 .bio(user.getBio())
                 .experienceYears(user.getExperienceYears())
+                .specialties(specialtyNames)
+                .specialtyIds(specialtyIds)
                 .build();
     }
 }

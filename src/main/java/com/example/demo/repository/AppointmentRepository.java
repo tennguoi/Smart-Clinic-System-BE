@@ -40,6 +40,18 @@ public interface AppointmentRepository extends JpaRepository<Appointment, UUID> 
             LocalDateTime end
     );
 
+    // Task 3.4 — Nạp appointment kèm services trong MỘT query (chống N+1 khi check-in)
+    @Query("SELECT DISTINCT a FROM Appointment a " +
+            "LEFT JOIN FETCH a.services " +
+            "WHERE a.status = :status " +
+            "AND a.appointmentTime >= :start AND a.appointmentTime <= :end " +
+            "ORDER BY a.appointmentTime ASC")
+    List<Appointment> findByStatusAndTimeWithServices(
+            @Param("status") Appointment.Status status,
+            @Param("start") LocalDateTime start,
+            @Param("end") LocalDateTime end
+    );
+
     /**
      * Dùng cho dashboard trend
      */

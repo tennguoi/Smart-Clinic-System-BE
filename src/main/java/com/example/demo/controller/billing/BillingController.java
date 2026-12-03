@@ -29,11 +29,18 @@ public class BillingController {
     private final BillingService billingService;
     private final BillingRecordRepository billingRecordRepository;
 
-    // ✅ TẠO HÓA ĐƠN THỦ CÔNG
+    // ✅ TẠO HÓA ĐƠN THỦ CÔNG (Task 3.7: Bác sĩ KHÔNG được tạo hóa đơn — chỉ lễ tân/admin)
     @PostMapping
-    @PreAuthorize("hasAnyRole('TIEP_TAN', 'BAC_SI')")
+    @PreAuthorize("hasAnyRole('TIEP_TAN', 'ADMIN')")
     public ResponseEntity<BillingResponseDTO> create(@Valid @RequestBody BillingCreateDTO dto) {
         return ResponseEntity.ok(billingService.create(dto));
+    }
+
+    // ✅ CHỐT HÓA ĐƠN NHÁP (Task 3.7: DRAFT → CONFIRMED)
+    @PostMapping("/{id}/confirm")
+    @PreAuthorize("hasAnyRole('TIEP_TAN', 'ADMIN')")
+    public ResponseEntity<BillingResponseDTO> confirm(@PathVariable UUID id) {
+        return ResponseEntity.ok(billingService.confirm(id));
     }
 
     // ✅ LẤY HÓA ĐƠN CHỜ THANH TOÁN
@@ -48,17 +55,27 @@ public class BillingController {
         return ResponseEntity.ok(billingService.getPendingBills(pageable, search));
     }
 
-    // ✅ THANH TOÁN
+    // ✅ THANH TOÁN (Task 3.7: hỗ trợ BHYT đồng chi trả — chỉ lễ tân/admin được thu tiền)
     @PutMapping("/{id}/pay")
-    @PreAuthorize("hasRole('TIEP_TAN')")
+    @PreAuthorize("hasAnyRole('TIEP_TAN', 'ADMIN')")
     public ResponseEntity<BillingResponseDTO> pay(
             @PathVariable UUID id,
             @RequestBody Map<String, Object> body) {
 
         BigDecimal paidAmount = new BigDecimal(body.get("paidAmount").toString());
         PaymentMethod method = PaymentMethod.valueOf(body.get("paymentMethod").toString());
+        Boolean insuranceApplied = body.get("insuranceApplied") != null
+                ? Boolean.parseBoolean(body.get("insuranceApplied").toString())
+                : null;
+        String insuranceNumber = body.get("insuranceNumber") != null
+                ? body.get("insuranceNumber").toString()
+                : null;
+        BigDecimal insuranceCoverage = body.get("insuranceCoverage") != null
+                ? new BigDecimal(body.get("insuranceCoverage").toString())
+                : null;
 
-        return ResponseEntity.ok(billingService.pay(id, paidAmount, method));
+        return ResponseEntity.ok(
+                billingService.pay(id, paidAmount, method, insuranceApplied, insuranceNumber, insuranceCoverage));
     }
 
     // ✅ LẤY TẤT CẢ HÓA ĐƠN
